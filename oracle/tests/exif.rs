@@ -301,3 +301,80 @@ fn every_container_whole_and_damaged() {
         println!("{name}, {kind}: seed {seed}, {compared} compared, {accepted} accepted");
     }
 }
+
+/// A TIFF file of directories whose offsets often loop, overlap or lie outside.
+fn tangled(random: &mut Random) -> Vec<u8> {
+    let little = random.chance(2);
+    let head: &[u8] = if little { b"II\x2a\0" } else { b"MM\0\x2a" };
+    let mut t = Tiff { random, little, out: head.to_vec() };
+    // Mostly a few directories, and at times more than a list of them is kept for.
+    let directories = match t.random.below(8) {
+        0 => 30 + t.random.below(60),
+        _ => 1 + t.random.below(6),
+    };
+    const SIZE: u64 = 2 + 4 * 12 + 4;
+    let place = |random: &mut Random| match random.below(12) {
+        0 => random.below(8 + directories * SIZE + 20) as u32,
+        1 => random.next() as u32,
+        2 => 0,
+        _ => (8 + random.below(directories) * SIZE) as u32,
+    };
+    let first = if t.random.chance(8) { place(t.random) } else { 8 };
+    let first = t.u32(first);
+    t.out.extend_from_slice(&first);
+    for index in 0..directories {
+        let many = directories > 6 && index == 0;
+        let count = if many { directories as u16 + 1 } else { t.random.below(5) as u16 };
+        let bytes = t.u16(count);
+        t.out.extend_from_slice(&bytes);
+        for i in 0..count {
+            let tag = [0x8769, 0x8825, 0xa005, 0x0100, 0x9003][t.random.below(5) as usize];
+            let tag = if many { 0x8769 } else { tag };
+            let kind = if t.random.chance(6) { t.random.below(14) as u16 } else { 4 };
+            let count = if t.random.chance(6) { t.random.below(4) as u32 } else { 1 };
+            let to = if many && !t.random.chance(200) {
+                // Small directories without entries, after all others.
+                (8 + directories * SIZE + 12 * (directories + 1) + 6 * u64::from(i)) as u32
+            } else {
+                place(t.random)
+            };
+            for bytes in [t.u16(tag).to_vec(), t.u16(kind).to_vec(), t.u32(count).to_vec(), t.u32(to).to_vec()] {
+                t.out.extend_from_slice(&bytes);
+            }
+        }
+        let next = if t.random.chance(3) { place(t.random) } else { 0 };
+        let next = t.u32(next);
+        t.out.extend_from_slice(&next);
+        let end = 8 + (index + 1) * SIZE + if directories > 6 { 12 * (directories + 1) } else { 0 };
+        if t.out.len() < end as usize {
+            t.out.resize(end as usize, 0);
+        }
+    }
+    let spare = t.random.below(700) as usize;
+    t.out.resize(t.out.len() + spare, 0);
+    t.out
+}
+
+#[test]
+fn offsets_that_loop_or_lie_outside() {
+    let seed = 1221;
+    let mut random = Random::new(seed);
+    let mut outcomes = std::collections::BTreeMap::new();
+    for case in 0..400_000 {
+        let bytes = tangled(&mut random);
+        let (a, b) = (ours(&bytes, 8192), theirs(&bytes, 8192));
+        assert_eq!(a, b, "case {case}: {bytes:02x?}");
+        let outcome = match a {
+            Ok(_) => "accepted".to_string(),
+            Err(why) => why,
+        };
+        *outcomes.entry(outcome).or_insert(0u32) += 1;
+    }
+    for (outcome, count) in &outcomes {
+        println!("seed {seed}, {count}: {outcome}");
+    }
+    // Each has to occur, or this test compares less than it says.
+    for why in ["accepted", "Already visited", "Truncated IFD count", "Unexpected next", "Invalid pointer", "Truncated field value"] {
+        assert!(outcomes.iter().any(|(o, n)| o.contains(why) && *n > 50), "{why}: {outcomes:?}");
+    }
+}

@@ -7,3 +7,5 @@ description = "Reads Exif attributes of image files in Rattle and Rust, with the
 publish = false
 
 [dependencies]
+# The proved core: core/src without its contracts.
+rattle_exif_core = { path = "core" }

@@ -5,7 +5,10 @@ rattle_library(
     # The proof reads the layouts of the types in this crate's constants.
     const_eval = True,
     visibility = ["//visibility:public"],
-    deps = ["@rattle//library/std"],
+    deps = [
+        "//core:rattle_exif_core",
+        "@rattle//library/std",
+    ],
 )
 
 # The unit tests, compiled by Rattle: bazel test //:rattle_exif_test

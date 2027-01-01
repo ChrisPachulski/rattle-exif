@@ -1,0 +1,512 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Rattle.core.specs.Lemmas.Auto use with_elements
+from std.List use append-nil, append_assoc
+from Rattle.rattle_exif_core.crate.needs use
+    number-words-loop-i-init-goal,
+    number-words-loop-i-preserved-goal,
+    number-words-returns-goal,
+    number-longs-loop-i-init-goal,
+    number-longs-loop-i-preserved-goal,
+    number-longs-returns-goal,
+    number-quads-loop-i-init-goal,
+    number-quads-loop-i-preserved-goal,
+    number-quads-returns-goal,
+    number-pairs-loop-i-init-goal,
+    number-pairs-loop-i-preserved-goal,
+    number-pairs-returns-goal,
+    number-texts-loop-i-preserved-goal,
+    number-texts-returns-goal,
+    ifd-add-returns-then-len-gt0-goal,
+    ifd-add-loop-i-preserved-goal,
+    ifd-add-returns-goal,
+    ifd-marked-loop-marks-preserved-goal,
+    ifd-marked-loop-i-preserved-goal,
+    ifd-marked-returns-goal,
+    ifd-read-returns-then-not-add-goal,
+    ifd-read-loop-i-init-goal,
+    ifd-read-returns-else-pointer-goal,
+    ifd-read-returns-in_err-next-goal,
+    ifd-read-returns-then-next-ne0-goal,
+    ifd-read-loop-i-preserved-goal,
+    ifd-parse-loop-offset-init-goal,
+    ifd-parse-returns-in_err-offset-goal,
+    ifd-parse-loop-offset-preserved-goal,
+    ifd-parse-returns-goal,
+    ifd-parse-returns-clause-inside-goal,
+    ifd-parse-known-30
+from Rattle.rattle_exif_core.specs use
+    Directory, Found, Holds, Reads, byte, chain, directory, distinct, each, entries, entry, found, holds, inner, join, judged, last, long,
+    one_entry, order, pair, pointer, quad, texts, texts_after, tiff, unit, value_of, word
+from Rattle.rattle_exif_core.types use ifd-Entry as Entry, ifd-Fault as Fault, ifd-Parsed as Parsed, ifd-Place as Place
+from Rattle.rattle_exif_core.specs.Lemmas.Lists use
+    at-less, both-ways, distinct-front, distinct-more, drop-all, each-done, each-next, each-start, none-some, some-same, drop-append, take-all, take-long, take-size, texts-last, texts-end, texts-more
+from Rattle.rattle_exif_core.specs.Lemmas.Marks use append-holds, false-more, holds-next, list-add, mark-more, marks-add, nothing-long
+from Rattle.rattle_exif_core.specs.Lemmas.Reading use
+    Going, below, byte-is, join-empty, order-big, order-little, directory-self, going-step, last-none, last-zero, chain-ends, chain-full, chain-lost, chain-next, chain-refused, entry-blind, entry-lost, entry-plain, entry-points, fit-tiff,
+    goes-end, goes-next, goes-none, goes-start, inner-refused, join-assoc, join-nothing, no-count, tiff-is, too-short, value-fits
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next, take_next
+from native.List use length-append, lengths, set
+from std.Path use ap, subst, sym, ◌∙◌
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false, inl, inr, leb, length, ltb, not, refl, take, true, ℕ, ⊤,
+    ◌%◌, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from native.List use get_elem?
+
+pub ruleset default_tactic = (with_elements, append-nil, append_assoc)
+
+pub number-words-loop-i-init {𝓁} : number-words-loop-i-init-goal {𝓁}
+number-words-loop-i-init known =
+  let empty : known.with_capacity-all.result ≡ [] = grind_qf in
+  (omega, grind_qf, rw empty (each-start (word known.args.little known.args.bytes.now) 2 known.args.at known.args.count))
+
+pub number-words-loop-i-preserved {𝓁} : number-words-loop-i-preserved-goal {𝓁}
+number-words-loop-i-preserved known =
+  let (_, room, is) = known.loop-i.invariant in
+  let less = known.loop-i-test.is in
+  let pushed : known.borrow-push.new ≡ known.loop-i.all ++ [ word known.args.little known.args.bytes.now (known.args.at + 2 * known.loop-i.i) ] = grind_qf in
+  rw (pushed, known.i.is)
+    ( omega only less
+    , room, each-next (word known.args.little known.args.bytes.now) 2 known.args.at known.args.count known.loop-i.i (known.args.at + 2 * known.loop-i.i)
+        known.loop-i.all (each (word known.args.little known.args.bytes.now) 2 known.args.at known.args.count) (word known.args.little known.args.bytes.now (known.args.at + 2 * known.loop-i.i)) less refl refl is )
+
+pub number-words-returns {𝓁} : number-words-returns-goal {𝓁}
+number-words-returns known =
+  let (_, room, is) = known.loop-i.invariant in
+  let fits : leb (known.args.at + 2 * known.args.count) (length known.args.bytes.now) ≡ true = grind only room in
+  rw fits (each-done (word known.args.little known.args.bytes.now) 2 known.args.at known.args.count known.loop-i.i known.loop-i.all
+    (each (word known.args.little known.args.bytes.now) 2 known.args.at known.args.count) known.loop-i-test.is is)
+
+pub number-longs-loop-i-init {𝓁} : number-longs-loop-i-init-goal {𝓁}
+number-longs-loop-i-init known =
+  let empty : known.with_capacity-all.result ≡ [] = grind_qf in
+  (omega, grind_qf, rw empty (each-start (long known.args.little known.args.bytes.now) 4 known.args.at known.args.count))
+
+pub number-longs-loop-i-preserved {𝓁} : number-longs-loop-i-preserved-goal {𝓁}
+number-longs-loop-i-preserved known =
+  let (_, room, is) = known.loop-i.invariant in
+  let less = known.loop-i-test.is in
+  let pushed : known.borrow-push.new ≡ known.loop-i.all ++ [ long known.args.little known.args.bytes.now (known.args.at + 4 * known.loop-i.i) ] = grind_qf in
+  rw (pushed, known.i.is)
+    ( omega only less
+    , room, each-next (long known.args.little known.args.bytes.now) 4 known.args.at known.args.count known.loop-i.i (known.args.at + 4 * known.loop-i.i)
+        known.loop-i.all (each (long known.args.little known.args.bytes.now) 4 known.args.at known.args.count) (long known.args.little known.args.bytes.now (known.args.at + 4 * known.loop-i.i)) less refl refl is )
+
+pub number-longs-returns {𝓁} : number-longs-returns-goal {𝓁}
+number-longs-returns known =
+  let (_, room, is) = known.loop-i.invariant in
+  let fits : leb (known.args.at + 4 * known.args.count) (length known.args.bytes.now) ≡ true = grind only room in
+  rw fits (each-done (long known.args.little known.args.bytes.now) 4 known.args.at known.args.count known.loop-i.i known.loop-i.all
+    (each (long known.args.little known.args.bytes.now) 4 known.args.at known.args.count) known.loop-i-test.is is)
+
+pub number-quads-loop-i-init {𝓁} : number-quads-loop-i-init-goal {𝓁}
+number-quads-loop-i-init known =
+  let empty : known.with_capacity-all.result ≡ [] = grind_qf in
+  (omega, grind_qf, rw empty (each-start (quad known.args.little known.args.bytes.now) 8 known.args.at known.args.count))
+
+pub number-quads-loop-i-preserved {𝓁} : number-quads-loop-i-preserved-goal {𝓁}
+number-quads-loop-i-preserved known =
+  let (_, room, is) = known.loop-i.invariant in
+  let less = known.loop-i-test.is in
+  let pushed : known.borrow-push.new ≡ known.loop-i.all ++ [ quad known.args.little known.args.bytes.now (known.args.at + 8 * known.loop-i.i) ] = grind_qf in
+  rw (pushed, known.i.is)
+    ( omega only less
+    , room, each-next (quad known.args.little known.args.bytes.now) 8 known.args.at known.args.count known.loop-i.i (known.args.at + 8 * known.loop-i.i)
+        known.loop-i.all (each (quad known.args.little known.args.bytes.now) 8 known.args.at known.args.count) (quad known.args.little known.args.bytes.now (known.args.at + 8 * known.loop-i.i)) less refl refl is )
+
+pub number-quads-returns {𝓁} : number-quads-returns-goal {𝓁}
+number-quads-returns known =
+  let (_, room, is) = known.loop-i.invariant in
+  let fits : leb (known.args.at + 8 * known.args.count) (length known.args.bytes.now) ≡ true = grind only room in
+  rw fits (each-done (quad known.args.little known.args.bytes.now) 8 known.args.at known.args.count known.loop-i.i known.loop-i.all
+    (each (quad known.args.little known.args.bytes.now) 8 known.args.at known.args.count) known.loop-i-test.is is)
+
+pub number-pairs-loop-i-init {𝓁} : number-pairs-loop-i-init-goal {𝓁}
+number-pairs-loop-i-init known =
+  let empty : known.with_capacity-all.result ≡ [] = grind_qf in
+  (omega, grind_qf, rw empty (each-start (pair known.args.little known.args.bytes.now) 8 known.args.at known.args.count))
+
+pub number-pairs-loop-i-preserved {𝓁} : number-pairs-loop-i-preserved-goal {𝓁}
+number-pairs-loop-i-preserved known =
+  let (_, room, is) = known.loop-i.invariant in
+  let less = known.loop-i-test.is in
+  let pushed : known.borrow-push.new ≡ known.loop-i.all ++ [ pair known.args.little known.args.bytes.now (known.args.at + 8 * known.loop-i.i) ] = grind_qf in
+  rw (pushed, known.i.is)
+    ( omega only less
+    , room, each-next (pair known.args.little known.args.bytes.now) 8 known.args.at known.args.count known.loop-i.i (known.args.at + 8 * known.loop-i.i)
+        known.loop-i.all (each (pair known.args.little known.args.bytes.now) 8 known.args.at known.args.count) (pair known.args.little known.args.bytes.now (known.args.at + 8 * known.loop-i.i)) less refl refl is )
+
+pub number-pairs-returns {𝓁} : number-pairs-returns-goal {𝓁}
+number-pairs-returns known =
+  let (_, room, is) = known.loop-i.invariant in
+  let fits : leb (known.args.at + 8 * known.args.count) (length known.args.bytes.now) ≡ true = grind only room in
+  rw fits (each-done (pair known.args.little known.args.bytes.now) 8 known.args.at known.args.count known.loop-i.i known.loop-i.all
+    (each (pair known.args.little known.args.bytes.now) 8 known.args.at known.args.count) known.loop-i-test.is is)
+
+-- ---- Texts
+
+pub number-texts-loop-i-preserved {𝓁} : number-texts-loop-i-preserved-goal {𝓁}
+number-texts-loop-i-preserved known =
+  let value = known.args.value.now in
+  let (order_is, _, is) = known.loop-i.invariant in
+  let i = known.loop-i.i in
+  let from = known.loop-i.from in
+  let b = known.element-value.value in
+  let here : get_elem? value i ≡ Some b = known.element-value.is in
+  let less : i < length value = at-less value i b here in
+  let all = known.loop-i.all in
+  let one = drop from (take i value) in
+  let rest = drop (i + 1) value in
+  let is' : all ++ texts_after one (b ∷ rest) ≡ texts value = ap (λ l. all ++ texts_after one l) (sym (drop_next value i here)) ∙ is in
+  rw known.i.is (elim known.if-value-eq0.branch [
+      inl way ↦
+        let none : drop (i + 1) (take (i + 1) value) ≡ [] = drop-all (i + 1) (take (i + 1) value) (take-long (i + 1) value) in
+        rw (way.from-is, way.all-is, way.push.ensures.value, way.piece.ensures.value, way.from.is, none)
+          ( omega, omega only less
+          , append_assoc all [ one ] (texts_after [] rest) ∙ ap (λ l. all ++ l) (sym (texts-end one rest))
+              ∙ ap (λ x. all ++ texts_after one (x ∷ rest)) (sym way.if-value-eq0.is) ∙ is' )
+    | inr way ↦
+        let size = take-size i value (omega only less) in
+        let more : drop from (take (i + 1) value) ≡ one ++ [ b ] =
+          ap (drop from) (take_next value i here) ∙ drop-append from (take i value) [ b ] (omega only (size, order_is)) in
+        rw (way.from-is, way.all-is, more)
+          (omega only order_is, omega only less, ap (λ l. all ++ l) (sym (texts-more one b rest way.if-value-eq0.is)) ∙ is') ])
+
+pub number-texts-returns {𝓁} : number-texts-returns-goal {𝓁}
+number-texts-returns known =
+  let value = known.args.value.now in
+  let (_, _, is) = known.loop-i.invariant in
+  let done : length value ≤ known.loop-i.i = grind_qf in
+  let all = known.loop-i.all in
+  let from = known.loop-i.from in
+  let is' : all ++ texts_after (drop from value) [] ≡ texts value =
+    ap (λ l. all ++ texts_after (drop from l) []) (sym (take-all known.loop-i.i value done))
+      ∙ ap (λ l. all ++ texts_after (drop from (take known.loop-i.i value)) l) (sym (drop-all known.loop-i.i value done)) ∙ is in
+  elim known.if-from-len.branch [
+      inl way ↦
+        let some : from < length value = grind_qf in
+        let pushed : known.if-from-len.all ≡ all ++ [ drop from (take (length value) value) ] = grind_qf in
+        pushed ∙ ap (λ l. all ++ [ drop from l ]) (take-all (length value) value omega) ∙ ap (λ l. all ++ l) (sym (texts-last from value some)) ∙ is'
+    | inr way ↦
+        let none : length value ≤ from = grind_qf in
+        way.all-is ∙ sym (append-nil all) ∙ ap (λ l. all ++ texts_after l []) (sym (drop-all from value none)) ∙ is' ]
+
+-- ---- The directories that were read
+
+pub ifd-add-returns-then-len-gt0 {𝓁} : ifd-add-returns-then-len-gt0-goal {𝓁}
+ifd-add-returns-then-len-gt0 known all held =
+  let old = known.args.seen.old in
+  let here : get_elem? old.marks known.args.at ≡ Some known.element-value.value = grind_qf in
+  let new : known.args.seen.new.marks ≡ set old.marks known.args.at true = grind_qf in
+  let some : 0 < length old.marks = grind_qf in
+  let (after, result) = marks-add known.args.len known.args.at old.few known.args.seen.new.few all old.marks known.args.seen.new.marks
+    known.element-value.value known.requires some held here new in
+  (after, known.missing.is ∙ result)
+
+pub ifd-add-loop-i-preserved {𝓁} : ifd-add-loop-i-preserved-goal {𝓁}
+ifd-add-loop-i-preserved known =
+  let few = known.args.seen.old.few in
+  let (_, is) = known.loop-i.invariant in
+  let here : get_elem? few known.loop-i.i ≡ Some known.element-value.value = grind_qf in
+  let less = at-less few known.loop-i.i known.element-value.value here in
+  let grows = holds-next known.args.at few known.loop-i.i known.element-value.value here in
+  rw known.i.is (omega only less, rw grows (elim known.if-deref-at.branch [
+      inl way ↦ let yes' : eqb known.element-value.value known.args.at ≡ true = grind only way.if-deref-at.is in grind only (way.missing-is, yes')
+    | inr way ↦ let no' : eqb known.element-value.value known.args.at ≡ false = grind only way.if-deref-at.is in grind only (way.missing-is, no', is) ]))
+
+pub ifd-add-returns {𝓁} : ifd-add-returns-goal {𝓁}
+ifd-add-returns known all held =
+  let old = known.args.seen.old in
+  let at = known.args.at in
+  let (empty, few_is) = list-add known.args.len at old.few all old.marks (let none : length old.marks ≡ 0 = grind_qf in none) held in
+  let (_, is) = known.loop-i.invariant in
+  let done : length old.few ≤ known.loop-i.i = grind_qf in
+  let few' : known.borrow-push.new ≡ all ++ [ at ] = known.push.ensures.value ∙ ap (λ l. l ++ [ at ]) few_is in
+  ( rw known.end-seen (elim known.if-len-gt32.branch [
+        inl way ↦
+          let (size, marks) = way.marked-marks.ensures.value in
+          let list : way.deref-then-len-gt32.result.now ≡ all ++ [ at ] = (let same : way.deref-then-len-gt32.result.now ≡ known.borrow-push.new = grind_qf in same) ∙ few' in
+          rw way.seen-marks-is (inr (omega only (size, known.requires), size, λ i less. marks i less ∙ ap (λ l. Some (holds i l)) list))
+      | inr way ↦ rw way.seen-marks-is (inl (empty, few')) ])
+  , is ∙ ap (λ l. not (holds at l)) (take-all known.loop-i.i old.few done ∙ few_is) )
+
+pub ifd-marked-loop-marks-preserved {𝓁} : ifd-marked-loop-marks-preserved-goal {𝓁}
+ifd-marked-loop-marks-preserved known =
+  let marks = known.loop-marks.marks in
+  let (_, all) = known.loop-marks.invariant in
+  let size : length known.borrow-push.new ≡ length marks + 1 = ap length known.push.ensures.value ∙ length-append marks [ false ] in
+  let less : length marks < known.args.len = grind_qf in
+  ( omega only (size, less)
+  , λ j inside. ap (λ l. get_elem? l j) known.push.ensures.value ∙ false-more marks j (omega only (inside, size)) all )
+
+pub ifd-marked-loop-i-preserved {𝓁} : ifd-marked-loop-i-preserved-goal {𝓁}
+ifd-marked-loop-i-preserved known =
+  let few = known.args.few.now in
+  let at = known.element-few.value in
+  let k = known.loop-i.i in
+  let here = known.element-few.is in
+  let marks = known.loop-i.marks in
+  let (_, size, held) = known.loop-i.invariant in
+  let less = at-less few k at here in
+  let grows = λ (i : ℕ). holds-next i few k at here in
+  rw known.i.is (elim known.if-at-len.branch [
+      inl way ↦
+        let inside : at < known.args.len = grind_qf in
+        let new : known.if-at-len.marks ≡ set marks at true = grind_qf in
+        rw new ( omega only less, (let same : length (set marks at true) ≡ length marks = grind only lengths in same) ∙ size
+               , mark-more known.args.len at marks (take k few) (take (k + 1) few) inside size held grows )
+    | inr way ↦
+        let outside : known.args.len ≤ at = grind_qf in
+        rw way.marks-is ( omega only less, size
+          , λ j inside. held j inside ∙ ap Some (let other : eqb at j ≡ false = grind only (inside, outside) in let g = grows j in grind only (g, other)) ) ])
+
+pub ifd-marked-returns {𝓁} : ifd-marked-returns-goal {𝓁}
+ifd-marked-returns known =
+  let (_, size, held) = known.loop-i.invariant in
+  let done : length known.args.few.now ≤ known.loop-i.i = grind_qf in
+  (size, λ i less. held i less ∙ ap (λ l. Some (holds i l)) (take-all known.loop-i.i known.args.few.now done))
+
+-- ---- A directory
+
+pub ifd-read-returns-then-not-add {𝓁} : ifd-read-returns-then-not-add-goal {𝓁}
+ifd-read-returns-then-not-add known all held apart = λ f v next given apart'.
+  let offset = known.args.offset in
+  let (more, v_is) = directory-self known.args.depth known.args.little known.args.bytes.now known.args.place known.args.number offset f v next given in
+  let len : known.len-2.result ≡ length known.args.bytes.now = known.len-2.ensures.value in
+  let (_, was) = known.add.ensures.value all (subst (λ n. Holds n known.args.seen.old.few known.args.seen.old.marks all) (sym len) held) in
+  let twice : holds offset all ≡ true = let r = known.if-not-add.is in grind only (was, r) in
+  let front = distinct-front (all ++ [ offset ]) more (ap distinct (append_assoc all [ offset ] more ∙ ap (λ l. all ++ l) (sym v_is)) ∙ apart') in
+  let once = distinct-more offset all in
+  grind only (front, once, twice)
+
+pub ifd-read-loop-i-init {𝓁} : ifd-read-loop-i-init-goal {𝓁}
+ifd-read-loop-i-init known =
+  let offset = known.args.offset in
+  let bytes = known.args.bytes.now in
+  let room : offset + 2 ≤ length bytes = grind_qf in
+  let len : known.len-2.result ≡ length bytes = known.len-2.ensures.value in
+  ( omega, omega only room
+  , λ all held apart.
+      let (held', was) = known.add.ensures.value all (subst (λ n. Holds n known.args.seen.old.few known.args.seen.old.marks all) (sym len) held) in
+      let fresh : holds offset all ≡ false = let r = known.if-not-add.is in grind only (was, r) in
+      let once = distinct-more offset all in
+      ( [], [ offset ], known.reserve.ensures.keeps ∙ sym (append-nil known.args.entries.old), subst (λ n. Holds n known.borrow-add.new.few known.borrow-add.new.marks (all ++ [ offset ])) len held'
+      , grind only (once, fresh, apart)
+      , goes-start (known.args.depth - 1) known.args.little bytes known.args.place known.args.number offset ) )
+
+pub ifd-read-returns-else-pointer {𝓁} : ifd-read-returns-else-pointer-goal {𝓁}
+ifd-read-returns-else-pointer known all held apart = λ f v next given apart'.
+  let little = known.args.little in
+  let bytes = known.args.bytes.now in
+  let len = length bytes in
+  let place = known.args.place in
+  let number = known.args.number in
+  let offset = known.args.offset in
+  let depth = known.args.depth in
+  let d = depth - 1 in
+  let deep : depth ≡ suc d = grind_qf in
+  let i = known.loop-i.i in
+  let at = known.at.result in
+  let next_of = below d little bytes number in
+  let less : i < word little bytes offset = grind_qf in
+  let value_is : value_of little bytes at ≡ Some known.in-Some.field-0 = sym known.value_of-value.ensures.value ∙ known.in-Some.is in
+  let (_, _, keeps) = known.loop-i.invariant in
+  let (fresh, visited, now_is, held', apart', goes) = keeps all held apart in
+  let some : inner place (word little bytes at) ≡ Some known.in-Some-inner.field-0 =
+    ap (inner place) (sym known.word-tag.ensures.value) ∙ sym known.inner.ensures.value ∙ known.in-Some-inner.is in
+  let lost : pointer little bytes (word little bytes (at + 2)) (long little bytes (at + 4)) known.in-Some.field-0 ≡ None =
+    rw (sym known.word-kind.ensures.value, sym known.long-count.ensures.value) (sym known.pointer-target.ensures.value ∙ known.in-None-pointer.is) in
+  let one = entry-blind next_of little bytes place known.in-Some-inner.field-0 number at known.in-Some.field-0 value_is some lost in
+  none-some (sym (goes-none d little bytes place number offset i fresh visited less goes
+      (ap (one_entry next_of little bytes place number) (sym known.at.is) ∙ one))
+    ∙ ap (λ n. directory n little bytes place number offset) (sym deep) ∙ given)
+
+pub ifd-read-returns-in_err-next {𝓁} : ifd-read-returns-in_err-next-goal {𝓁}
+ifd-read-returns-in_err-next known all held apart = λ f v next given unlike.
+  let little = known.args.little in
+  let bytes = known.args.bytes.now in
+  let len = length bytes in
+  let place = known.args.place in
+  let number = known.args.number in
+  let offset = known.args.offset in
+  let depth = known.args.depth in
+  let d = depth - 1 in
+  let deep : depth ≡ suc d = grind_qf in
+  let i = known.loop-i.i in
+  let at = known.at.result in
+  let next_of = below d little bytes number in
+  let less : i < word little bytes offset = grind_qf in
+  let value_is : value_of little bytes at ≡ Some known.in-Some.field-0 = sym known.value_of-value.ensures.value ∙ known.in-Some.is in
+  let (_, _, keeps) = known.loop-i.invariant in
+  let (fresh, visited, now_is, held', apart', goes) = keeps all held apart in
+  let inside = known.in-Some-inner.field-0 in
+  let target = known.in-Some-pointer.field-0 in
+  let some : inner place (word little bytes at) ≡ Some inside =
+    ap (inner place) (sym known.word-tag.ensures.value) ∙ sym known.inner.ensures.value ∙ known.in-Some-inner.is in
+  let points : pointer little bytes (word little bytes (at + 2)) (long little bytes (at + 4)) known.in-Some.field-0 ≡ Some target =
+    rw (sym known.word-kind.ensures.value, sym known.long-count.ensures.value) (sym known.pointer-target.ensures.value ∙ known.in-Some-pointer.is) in
+  let one = entry-points next_of little bytes place inside number at known.in-Some.field-0 target value_is some points in
+  let refused = subst (λ r. Reads len (directory d little bytes inside number target) (all ++ visited) known.loop-i.entries r
+      known.borrow-read-in-Some.new known.borrow-read.new.few known.borrow-read.new.marks) known.in_err-next.is
+    (known.read-next.ensures.value (all ++ visited) held' apart') in
+  inner-refused d little bytes place inside number offset i target fresh all visited less goes
+    (ap (one_entry next_of little bytes place number) (sym known.at.is) ∙ one) refused f v next
+    (ap (λ n. directory n little bytes place number offset) (sym deep) ∙ given) unlike
+
+pub ifd-read-returns-then-next-ne0 {𝓁} : ifd-read-returns-then-next-ne0-goal {𝓁}
+ifd-read-returns-then-next-ne0 known all held apart = λ f v next given apart'.
+  let little = known.args.little in
+  let bytes = known.args.bytes.now in
+  let len = length bytes in
+  let place = known.args.place in
+  let number = known.args.number in
+  let offset = known.args.offset in
+  let depth = known.args.depth in
+  let d = depth - 1 in
+  let deep : depth ≡ suc d = grind_qf in
+  let i = known.loop-i.i in
+  let at = known.at.result in
+  let next_of = below d little bytes number in
+  let less : i < word little bytes offset = grind_qf in
+  let value_is : value_of little bytes at ≡ Some known.in-Some.field-0 = sym known.value_of-value.ensures.value ∙ known.in-Some.is in
+  let (_, _, keeps) = known.loop-i.invariant in
+  let (fresh, visited, now_is, held', apart', goes) = keeps all held apart in
+  let inside = known.in-Some-inner.field-0 in
+  let target = known.in-Some-pointer.field-0 in
+  let some : inner place (word little bytes at) ≡ Some inside =
+    ap (inner place) (sym known.word-tag.ensures.value) ∙ sym known.inner.ensures.value ∙ known.in-Some-inner.is in
+  let points : pointer little bytes (word little bytes (at + 2)) (long little bytes (at + 4)) known.in-Some.field-0 ≡ Some target =
+    rw (sym known.word-kind.ensures.value, sym known.long-count.ensures.value) (sym known.pointer-target.ensures.value ∙ known.in-Some-pointer.is) in
+  let one = entry-points next_of little bytes place inside number at known.in-Some.field-0 target value_is some points in
+  let (f1, v1, inner_is, _, _, _) = subst (λ r. Reads len (directory d little bytes inside number target) (all ++ visited) known.loop-i.entries r
+      known.borrow-read-in-Some.new known.borrow-read.new.few known.borrow-read.new.marks) known.in_ok-next.is
+    (known.read-next.ensures.value (all ++ visited) held' apart') in
+  let lost = last-none (directory d little bytes inside number target) (f1, v1) known.in_ok-next.field-0 inner_is known.if-next-ne0.is in
+  none-some (sym (goes-none d little bytes place number offset i fresh visited less goes
+      (ap (one_entry next_of little bytes place number) (sym known.at.is) ∙ one ∙ lost))
+    ∙ ap (λ n. directory n little bytes place number offset) (sym deep) ∙ given)
+
+pub ifd-read-loop-i-preserved {𝓁} : ifd-read-loop-i-preserved-goal {𝓁}
+ifd-read-loop-i-preserved known =
+  let little = known.args.little in
+  let bytes = known.args.bytes.now in
+  let len = length bytes in
+  let place = known.args.place in
+  let number = known.args.number in
+  let offset = known.args.offset in
+  let depth = known.args.depth in
+  let d = depth - 1 in
+  let deep : depth ≡ suc d = grind_qf in
+  let i = known.loop-i.i in
+  let at = known.at.result in
+  let next_of = below d little bytes number in
+  let less : i < word little bytes offset = grind_qf in
+  let value_is : value_of little bytes at ≡ Some known.in-Some.field-0 = sym known.value_of-value.ensures.value ∙ known.in-Some.is in
+  let (_, _, keeps) = known.loop-i.invariant in
+  let room : offset + 2 + 12 * i + 12 ≤ len = grind_qf in
+  let count_less : i < known.count.result = known.loop-i-test.is in
+  rw known.i.is ( omega only count_less, omega only room
+  , λ all held apart.
+      let (fresh, visited, now_is, held', apart', goes) = keeps all held apart in
+      elim known.match-inner.branch [
+        inl way ↦
+          let none : inner place (word little bytes at) ≡ None =
+            ap (inner place) (sym known.word-tag.ensures.value) ∙ sym known.inner.ensures.value ∙ way.in-None-inner.is in
+          let one = entry-plain next_of little bytes place number at known.in-Some.field-0 value_is none in
+          let pushed : known.match-inner.entries ≡ known.loop-i.entries ++ [ entry little bytes place number at known.in-Some.field-0 ] = grind_qf in
+          rw way.seen-is (going-step len d little bytes place number offset i all known.args.entries.old known.loop-i.entries known.match-inner.entries
+            known.loop-i.seen.few known.loop-i.seen.marks fresh [ entry little bytes place number at known.in-Some.field-0 ] visited [] less now_is goes
+            (ap (one_entry next_of little bytes place number) (sym known.at.is) ∙ one) pushed
+            (subst (Holds len known.loop-i.seen.few known.loop-i.seen.marks) (sym (append-nil (all ++ visited))) held')
+            (ap distinct (append-nil (all ++ visited)) ∙ apart'))
+      | inr way ↦
+          let inside = way.in-Some-inner.field-0 in
+          let target = way.in-Some-pointer.field-0 in
+          let some : inner place (word little bytes at) ≡ Some inside =
+            ap (inner place) (sym known.word-tag.ensures.value) ∙ sym known.inner.ensures.value ∙ way.in-Some-inner.is in
+          let points : pointer little bytes (word little bytes (at + 2)) (long little bytes (at + 4)) known.in-Some.field-0 ≡ Some target =
+            rw (sym known.word-kind.ensures.value, sym known.long-count.ensures.value) (sym way.pointer-target.ensures.value ∙ way.in-Some-pointer.is) in
+          let one = entry-points next_of little bytes place inside number at known.in-Some.field-0 target value_is some points in
+          let (f1, v1, inner_is, entries_are, held1, apart1) = subst (λ r. Reads len (directory d little bytes inside number target) (all ++ visited)
+              known.loop-i.entries r way.borrow-read-in-Some.new way.borrow-read.new.few way.borrow-read.new.marks) way.in_ok-next.is
+            (way.read-next.ensures.value (all ++ visited) held' apart') in
+          let found_is : last (directory d little bytes inside number target) ≡ Some (f1, v1) =
+            last-zero (directory d little bytes inside number target) (f1, v1) way.in_ok-next.field-0 inner_is way.if-next-ne0.is in
+          rw (way.seen-is, way.entries-is)
+            (going-step len d little bytes place number offset i all known.args.entries.old known.loop-i.entries way.borrow-read-in-Some.new
+              way.borrow-read.new.few way.borrow-read.new.marks fresh f1 visited v1 less now_is goes
+              (ap (one_entry next_of little bytes place number) (sym known.at.is) ∙ one ∙ found_is) entries_are held1 apart1) ] )
+
+-- ---- The file
+
+pub ifd-parse-loop-offset-init {𝓁} : ifd-parse-loop-offset-init-goal {𝓁}
+ifd-parse-loop-offset-init known =
+  let bytes = known.args.bytes.now in
+  let little = known.after-if-bytes-eq73.little in
+  let room : 8 ≤ length bytes = grind_qf in
+  let first = byte-is bytes 0 known.element-bytes.value known.element-bytes.is in
+  let ordered_is : order bytes ≡ Some little = elim known.after-if-bytes-eq73.branch [
+      inl way ↦ order-little bytes (first ∙ way.if-bytes-eq73.is)
+          (byte-is bytes 1 way.element-bytes-2.value way.element-bytes-2.is ∙ way.if-bytes-eq73-then-bytes-eq73.is) ∙ ap Some (sym way.little-is)
+    | inr way ↦ order-big bytes (first ∙ way.if-bytes-eq77.is)
+          (byte-is bytes 1 way.element-bytes-2.value way.element-bytes-2.is ∙ way.if-bytes-eq77-then-bytes-eq77.is) ∙ ap Some (sym way.little-is) ] in
+  let at : known.offset.result ≡ long little bytes 4 = known.offset.is ∙ known.long.ensures.value in
+  let none : known.new-entries.result ≡ [] = known.new-entries.ensures.value in
+  rw (none, at)
+    ( omega, tiff-is bytes little room ordered_is (sym known.word.ensures.value ∙ known.if-word-ne42.is)
+    , ([], inl (known.new-2.ensures.value, known.new.ensures.value), refl, sym (join-empty (chain 8 little bytes 0 (long little bytes 4)))) )
+
+pub ifd-parse-returns-in_err-offset {𝓁} : ifd-parse-returns-in_err-offset-goal {𝓁}
+ifd-parse-returns-in_err-offset known =
+  let bytes = known.args.bytes.now in
+  let little = known.after-if-bytes-eq73.little in
+  let now = known.loop-offset in
+  let (_, whole, (visited, held, apart, chained)) = now.invariant in
+  let refused = subst (λ r. Reads (length bytes) (directory 3 little bytes Place.Tiff now.number now.offset) visited now.entries r
+      known.borrow-read.new known.borrow-read-2.new.few known.borrow-read-2.new.marks) known.in_err-offset.is
+    (known.read-offset.ensures.value visited held apart) in
+  sym (whole ∙ ap (judged little) chained
+    ∙ chain-refused little bytes now.number now.offset now.entries visited known.loop-offset-test.is known.if-number-ge8.is refused)
+
+pub ifd-parse-loop-offset-preserved {𝓁} : ifd-parse-loop-offset-preserved-goal {𝓁}
+ifd-parse-loop-offset-preserved known =
+  let bytes = known.args.bytes.now in
+  let little = known.after-if-bytes-eq73.little in
+  let now = known.loop-offset in
+  let (_, whole, (visited, held, apart, chained)) = now.invariant in
+  let less = known.if-number-ge8.is in
+  let (f, v, is, entries_are, held', apart') = subst (λ r. Reads (length bytes) (directory 3 little bytes Place.Tiff now.number now.offset) visited now.entries r
+      known.borrow-read.new known.borrow-read-2.new.few known.borrow-read-2.new.marks) known.in_ok-offset.is
+    (known.read-offset.ensures.value visited held apart) in
+  let rest = chain (8 - (now.number + 1)) little bytes (now.number + 1) known.in_ok-offset.field-0 in
+  rw (known.number.is, entries_are)
+    ( omega only less, whole
+    , ( visited ++ v, held', apart'
+      , chained ∙ ap (join (Some (now.entries, visited))) (chain-next little bytes now.number now.offset known.in_ok-offset.field-0 f v known.loop-offset-test.is less is)
+          ∙ sym (join-assoc (Some (now.entries, visited)) (Some (f, v)) rest) ) )
+
+ifd-parse-done {𝓁} : (known : ifd-parse-known-30 {𝓁}) → tiff known.args.bytes.now ≡ Some (known.after-if-bytes-eq73.little, known.loop-offset.entries)
+ifd-parse-done known =
+  let bytes = known.args.bytes.now in
+  let little = known.after-if-bytes-eq73.little in
+  let now = known.loop-offset in
+  let (_, whole, (visited, _, apart, chained)) = now.invariant in
+  whole ∙ ap (judged little) (chained
+      ∙ ap (join (Some (now.entries, visited))) (chain-ends (8 - now.number) little bytes now.number now.offset known.loop-offset-test.is)
+      ∙ join-nothing (Some (now.entries, visited)))
+    ∙ ap (λ c. cond c (Some (little, now.entries)) None) apart
+
+pub ifd-parse-returns {𝓁} : ifd-parse-returns-goal {𝓁}
+ifd-parse-returns known = sym (ifd-parse-done known)
+
+pub ifd-parse-returns-clause-inside {𝓁} : ifd-parse-returns-clause-inside-goal {𝓁}
+ifd-parse-returns-clause-inside known parsed is =
+  let bytes = known.args.bytes.now in
+  let little = known.after-if-bytes-eq73.little in
+  let (_, whole, _) = known.loop-offset.invariant in
+  let same : known.loop-offset.entries ≡ parsed.entries = ap (λ (r : Result Parsed Fault). elim r [ Ok p ↦ p.entries | Err _ ↦ known.loop-offset.entries ]) is in
+  subst (λ l. (i : ℕ) (it : Entry) → get_elem? l i ≡ Some it → it.offset + unit it.kind * it.count ≤ length bytes) same
+    (fit-tiff bytes little (chain 8 little bytes 0 (long little bytes 4)) 8 0 (long little bytes 4) refl known.loop-offset.entries
+      (sym whole ∙ ifd-parse-done known))

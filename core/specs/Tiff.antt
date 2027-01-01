@@ -1,0 +1,154 @@
+-- What a TIFF file says: its header, a chain of directories, and those that entries point to.
+
+from Rattle.rattle_exif_core.specs.Number use byte, long, word
+from Rattle.rattle_exif_core.types use ifd-Entry as Entry, ifd-Fault as Fault, ifd-Parsed as Parsed, ifd-Place as Place
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false, inl, inr, leb, length, ltb, not, refl, take, true, ℕ, ⊤,
+    ◌%◌, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from native.List use get_elem?
+
+-- The bytes that one element of a kind takes, or 0 for an unknown kind.
+abbrev pub unit : (kind : ℕ) → ℕ
+unit kind =
+    cond (eqb kind 1 || (eqb kind 2 || (eqb kind 6 || eqb kind 7))) 1
+    (cond (eqb kind 3 || eqb kind 8) 2
+    (cond (eqb kind 4 || (eqb kind 9 || eqb kind 11)) 4
+    (cond (eqb kind 5 || (eqb kind 10 || eqb kind 12)) 8 0)))
+
+-- An entry takes 12 bytes: tag, kind, count, and the value or its offset. The value is in the entry if it takes 4 bytes at most.
+-- There is none if it would reach beyond the data.
+abbrev pub value_of : (little : Bool) → List ℕ → (at : ℕ) → Option ℕ
+value_of little bytes at =
+    let size = unit (word little bytes (at + 2)) * long little bytes (at + 4) in
+    cond (leb size 4) (Some (at + 8))
+      (cond (leb (long little bytes (at + 8) + size) (length bytes)) (Some (long little bytes (at + 8))) None)
+
+-- The entries that point to a directory: for Exif and GPS in the chain, and for interoperability in Exif's.
+abbrev pub inner : Place → (tag : ℕ) → Option Place
+inner Place.Tiff tag = cond (eqb tag 34665) (Some Place.Exif) (cond (eqb tag 34853) (Some Place.Gps) None)
+inner Place.Exif tag = cond (eqb tag 40965) (Some Place.Interop) None
+inner Place.Gps _ = None
+inner Place.Interop _ = None
+
+-- Where such an entry points: the first number of its value, if that is a BYTE, a SHORT or a LONG.
+abbrev pub pointer : (little : Bool) → List ℕ → (kind count offset : ℕ) → Option ℕ
+pointer little bytes kind count offset =
+    cond (eqb count 0) None
+    (cond (eqb kind 1) (Some (byte bytes offset))
+    (cond (eqb kind 3) (Some (word little bytes offset))
+    (cond (eqb kind 4) (Some (long little bytes offset)) None)))
+
+-- Entries in their order, and the offsets of the directories that were read for them, in theirs.
+abbrev pub Found : Type 0
+Found = List Entry × List ℕ
+
+abbrev pub join : Option Found → Option Found → Option Found
+join None _ = None
+join (Some _) None = None
+join (Some (one, here)) (Some (two, there)) = Some (one ++ two, here ++ there)
+
+-- What a directory gives, and the offset of the one that follows it, or 0.
+abbrev pub Directory : Type 0
+Directory = Found × ℕ
+
+-- A directory that an entry points to has none that follows.
+abbrev pub last : Option Directory → Option Found
+last None = None
+last (Some (found, next)) = cond (eqb next 0) (Some found) None
+
+abbrev pub entry : (little : Bool) → List ℕ → Place → (number at value : ℕ) → Entry
+entry little bytes place number at value = record {
+    place = place;
+    number = number;
+    tag = word little bytes at;
+    kind = word little bytes (at + 2);
+    count = long little bytes (at + 4);
+    offset = value;
+  }
+
+-- The entry at a place gives itself, or what the directory gives that it points to. `directory` says what one gives.
+abbrev pub one_entry : (directory : Place → ℕ → Option Directory) → (little : Bool) → List ℕ → Place → (number at : ℕ) → Option Found
+one_entry directory little bytes place number at = elim (value_of little bytes at) [
+    None ↦ None
+  | Some value ↦ elim (inner place (word little bytes at)) [
+        None ↦ Some ([ entry little bytes place number at value ], [])
+      | Some inside ↦ elim (pointer little bytes (word little bytes (at + 2)) (long little bytes (at + 4)) value) [
+            None ↦ None
+          | Some target ↦ last (directory inside target) ] ] ]
+
+abbrev pub entries : (directory : Place → ℕ → Option Directory) → (little : Bool) → List ℕ → Place → (number count at : ℕ) → Option Found
+entries directory little bytes place number zero at = Some ([], [])
+entries directory little bytes place number (suc count) at =
+    join (one_entry directory little bytes place number at) (entries directory little bytes place number count (at + 12))
+
+-- A directory is the number of its entries, the entries, and the offset of the next directory. All of it has to be in the data.
+-- `depth` is how deep directories may nest.
+abbrev pub directory : (depth : ℕ) → (little : Bool) → List ℕ → Place → (number at : ℕ) → Option Directory
+directory zero _ _ _ _ _ = None
+directory (suc depth) little bytes place number at =
+    let count = word little bytes at in
+    cond (leb (at + 2) (length bytes) && leb (at + 2 + 12 * count + 4) (length bytes))
+      (elim (join (Some ([], [ at ])) (entries (λ inside target. directory depth little bytes inside number target) little bytes place number count (at + 2))) [
+          None ↦ None
+        | Some found ↦ Some (found, long little bytes (at + 2 + 12 * count)) ])
+      None
+
+-- The chain of directories, of which there may be `left` more. Offset 0 ends it.
+abbrev pub chain : (left : ℕ) → (little : Bool) → List ℕ → (number at : ℕ) → Option Found
+chain zero _ _ _ at = cond (eqb at 0) (Some ([], [])) None
+chain (suc left) little bytes number at =
+    cond (eqb at 0) (Some ([], []))
+      (elim (directory 3 little bytes Place.Tiff number at) [
+          None ↦ None
+        | Some (found, next) ↦ join (Some found) (chain left little bytes (number + 1) next) ])
+
+-- ---- No directory is read twice
+
+abbrev pub holds : (at : ℕ) → List ℕ → Bool
+holds at [] = false
+holds at (x ∷ list) = eqb x at || holds at list
+
+abbrev pub distinct : List ℕ → Bool
+distinct [] = true
+distinct (x ∷ list) = not (holds x list) && distinct list
+
+-- "II" for the small end first, "MM" for the big end.
+abbrev pub order : List ℕ → Option Bool
+order bytes = cond (eqb (byte bytes 0) 73 && eqb (byte bytes 1) 73) (Some true)
+    (cond (eqb (byte bytes 0) 77 && eqb (byte bytes 1) 77) (Some false) None)
+
+abbrev pub judged : (little : Bool) → Option Found → Option (Bool × List Entry)
+judged little None = None
+judged little (Some (found, visited)) = cond (distinct visited) (Some (little, found)) None
+
+abbrev pub ordered : List ℕ → Option Bool → Option (Bool × List Entry)
+ordered bytes None = None
+ordered bytes (Some little) =
+    cond (eqb (word little bytes 2) 42) (judged little (chain 8 little bytes 0 (long little bytes 4))) None
+
+-- The byte order and the entries, for data that is a TIFF file: a header, and at most 8 directories in a chain, of which none comes
+-- twice, not even where entries point.
+abbrev pub tiff : List ℕ → Option (Bool × List Entry)
+tiff bytes = cond (leb 8 (length bytes)) (ordered bytes (order bytes)) None
+
+abbrev pub found : Result Parsed Fault → Option (Bool × List Entry)
+found (Ok parsed) = Some (parsed.little, parsed.entries)
+found (Err _) = None
+
+-- ---- For the contracts of the parts
+
+-- The list, or the marks once there are any, say which directories were read.
+abbrev pub Holds : (len : ℕ) → (few : List ℕ) → (marks : List Bool) → List ℕ → Type 0
+Holds len few marks all =
+    ((marks ≡ []) × (few ≡ all))
+      ⊎ ((0 < length marks) × (length marks ≡ len) × ((i : ℕ) → i < len → get_elem? marks i ≡ Some (holds i all)))
+
+-- Having read `all` before, the code gives what the definition does. It refuses what the definition refuses, and what it has read.
+abbrev pub Reads : (len : ℕ) → Option Directory → (all : List ℕ) → (before : List Entry) → Result ℕ Fault → (after : List Entry)
+    → (few : List ℕ) → (marks : List Bool) → Type 0
+Reads len given all before (Ok next) after few marks = (fresh : List Entry) × (visited : List ℕ)
+    × (given ≡ Some ((fresh, visited), next)) × (after ≡ before ++ fresh) × Holds len few marks (all ++ visited)
+    × (distinct (all ++ visited) ≡ true)
+Reads len given all before (Err _) after few marks = (fresh : List Entry) (visited : List ℕ) (next : ℕ)
+    → given ≡ Some ((fresh, visited), next) → distinct (all ++ visited) ≡ true → ⊥

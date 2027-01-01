@@ -1,0 +1,440 @@
+-- What the reader keeps, entry after entry and directory after directory.
+
+from Rattle.rattle_exif_core.specs.Number use byte, long, word
+from Rattle.rattle_exif_core.specs.Tiff use
+    Directory, Found, Holds, Reads, chain, directory, distinct, entries, entry, holds, inner, join, judged, last, one_entry, order, ordered, pointer, tiff, unit, value_of
+from Rattle.rattle_exif_core.specs.Lemmas.Lists use at-less, both-ways, distinct-front, distinct-more, in-either, none-some, some-same
+from Rattle.rattle_exif_core.types use ifd-Entry as Entry, ifd-Fault as Fault, ifd-Place as Place
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false, inl, inr, leb, length, ltb, not, refl, take, true, ℕ, ⊤,
+    ◌%◌, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from native.List use get_elem?
+
+pub join-assoc : (a b c : Option Found) → join (join a b) c ≡ join a (join b c)
+join-assoc None b c = refl
+join-assoc (Some _) None c = refl
+join-assoc (Some _) (Some _) None = refl
+join-assoc (Some (f, v)) (Some (g, w)) (Some (h, x)) = rw (append_assoc f g h, append_assoc v w x) refl
+
+pub join-none : (a : Option Found) → join a None ≡ None
+join-none None = refl
+join-none (Some _) = refl
+
+pub join-nothing : (a : Option Found) → join a (Some ([], [])) ≡ a
+join-nothing None = refl
+join-nothing (Some (f, v)) = rw (append-nil f, append-nil v) refl
+
+pub split-join : (a b : Option Found) (f : List Entry) (v : List ℕ) → join a b ≡ Some (f, v)
+    → (fa : List Entry) × (va : List ℕ) × (fb : List Entry) × (vb : List ℕ) × (a ≡ Some (fa, va)) × (b ≡ Some (fb, vb))
+      × (f ≡ fa ++ fb) × (v ≡ va ++ vb)
+split-join None b f v is = absurd (none-some is)
+split-join (Some _) None f v is = absurd (none-some is)
+split-join (Some (fa, va)) (Some (fb, vb)) f v is =
+  let same = some-same is in
+  (fa, va, fb, vb, refl, refl, sym (ap (λ (x : Found). x.0) same), sym (ap (λ (x : Found). x.1) same))
+
+pub last-some : (given : Option Directory) (f : List Entry) (v : List ℕ) → last given ≡ Some (f, v) → given ≡ Some ((f, v), 0)
+last-some None f v is = absurd (none-some is)
+last-some (Some ((g, w), next)) f v is = by (eqb next 0) refl
+  where
+    by : (c : Bool) → eqb next 0 ≡ c → ◌≡◌ {A = Option Directory} (Some ((g, w), next)) (Some ((f, v), 0))
+    by true c =
+      let zero' : next ≡ 0 = grind only c in
+      let found : ◌≡◌ {A = Option Found} (Some (g, w)) (Some (f, v)) = sym (rw c refl) ∙ is in
+      ap Some (ap (λ (x : Found). (x, next)) (some-same found) ∙ ap (λ n. ((f, v), n)) zero')
+    by false c = absurd (none-some (sym (rw c refl) ∙ is))
+
+-- What the entries of a directory point to, where `d` more may nest.
+abbrev pub below : (d : ℕ) → (little : Bool) → List ℕ → (number : ℕ) → Place → ℕ → Option Directory
+below d little bytes number inside target = directory d little bytes inside number target
+
+-- After `i` entries of the directory at `offset`, which gave `fresh`, and `visited` with the directory itself.
+abbrev pub Goes : (d : ℕ) → (little : Bool) → List ℕ → Place → (number offset i : ℕ) → List Entry → List ℕ → Type 0
+Goes d little bytes place number offset i fresh visited =
+    join (Some ([], [ offset ])) (entries (below d little bytes number) little bytes place number (word little bytes offset) (offset + 2))
+      ≡ join (Some (fresh, visited))
+          (entries (below d little bytes number) little bytes place number (word little bytes offset - i) (offset + 2 + 12 * i))
+
+pub goes-start : (d : ℕ) (little : Bool) (bytes : List ℕ) (place : Place) (number offset : ℕ)
+    → Goes d little bytes place number offset 0 [] [ offset ]
+goes-start d little bytes place number offset =
+  let count : word little bytes offset ≡ word little bytes offset - 0 = omega in
+  let from : offset + 2 ≡ offset + 2 + 12 * 0 = omega in
+  ap (λ n. join (Some ([], [ offset ])) (entries (below d little bytes number) little bytes place number n (offset + 2))) count
+    ∙ ap (λ p. join (Some ([], [ offset ])) (entries (below d little bytes number) little bytes place number (word little bytes offset - 0) p)) from
+
+goes-one : (d : ℕ) (little : Bool) (bytes : List ℕ) (place : Place) (number offset i : ℕ) → i < word little bytes offset
+    → entries (below d little bytes number) little bytes place number (word little bytes offset - i) (offset + 2 + 12 * i)
+      ≡ join (one_entry (below d little bytes number) little bytes place number (offset + 2 + 12 * i))
+          (entries (below d little bytes number) little bytes place number (word little bytes offset - (i + 1)) (offset + 2 + 12 * (i + 1)))
+goes-one d little bytes place number offset i less =
+  let count : word little bytes offset - i ≡ suc (word little bytes offset - (i + 1)) = omega only less in
+  let from : offset + 2 + 12 * i + 12 ≡ offset + 2 + 12 * (i + 1) = omega in
+  ap (λ n. entries (below d little bytes number) little bytes place number n (offset + 2 + 12 * i)) count
+    ∙ ap (λ p. join (one_entry (below d little bytes number) little bytes place number (offset + 2 + 12 * i))
+        (entries (below d little bytes number) little bytes place number (word little bytes offset - (i + 1)) p)) from
+
+pub goes-next : (d : ℕ) (little : Bool) (bytes : List ℕ) (place : Place) (number offset i : ℕ) (fresh f : List Entry) (visited v : List ℕ)
+    → i < word little bytes offset → Goes d little bytes place number offset i fresh visited
+    → one_entry (below d little bytes number) little bytes place number (offset + 2 + 12 * i) ≡ Some (f, v)
+    → Goes d little bytes place number offset (i + 1) (fresh ++ f) (visited ++ v)
+goes-next d little bytes place number offset i fresh f visited v less goes one =
+  let rest = entries (below d little bytes number) little bytes place number (word little bytes offset - (i + 1)) (offset + 2 + 12 * (i + 1)) in
+  goes ∙ ap (join (Some (fresh, visited))) (goes-one d little bytes place number offset i less ∙ ap (λ o. join o rest) one)
+    ∙ sym (join-assoc (Some (fresh, visited)) (Some (f, v)) rest)
+
+pub too-short : (d : ℕ) (little : Bool) (bytes : List ℕ) (place : Place) (number offset : ℕ)
+    → length bytes < offset + 2 + 12 * word little bytes offset + 4 → directory (suc d) little bytes place number offset ≡ None
+too-short d little bytes place number offset short =
+  let no' : (leb (offset + 2) (length bytes) && leb (offset + 2 + 12 * word little bytes offset + 4) (length bytes)) ≡ false = grind only short in
+  rw no' refl
+
+pub no-count : (d : ℕ) (little : Bool) (bytes : List ℕ) (place : Place) (number offset : ℕ)
+    → length bytes < offset + 2 → directory d little bytes place number offset ≡ None
+no-count zero little bytes place number offset short = refl
+no-count (suc d) little bytes place number offset short = too-short d little bytes place number offset (omega only short)
+
+none-of : (d : ℕ) (little : Bool) (bytes : List ℕ) (place : Place) (number offset : ℕ)
+    → join (Some ([], [ offset ])) (entries (below d little bytes number) little bytes place number (word little bytes offset) (offset + 2)) ≡ None
+    → directory (suc d) little bytes place number offset ≡ None
+none-of d little bytes place number offset none =
+  by (leb (offset + 2) (length bytes) && leb (offset + 2 + 12 * word little bytes offset + 4) (length bytes)) refl
+  where
+    by : (c : Bool) → (leb (offset + 2) (length bytes) && leb (offset + 2 + 12 * word little bytes offset + 4) (length bytes)) ≡ c
+        → directory (suc d) little bytes place number offset ≡ None
+    by true c = rw (c, none) refl
+    by false c = rw c refl
+
+pub goes-none : (d : ℕ) (little : Bool) (bytes : List ℕ) (place : Place) (number offset i : ℕ) (fresh : List Entry) (visited : List ℕ)
+    → i < word little bytes offset → Goes d little bytes place number offset i fresh visited
+    → one_entry (below d little bytes number) little bytes place number (offset + 2 + 12 * i) ≡ None
+    → directory (suc d) little bytes place number offset ≡ None
+goes-none d little bytes place number offset i fresh visited less goes one =
+  let rest = entries (below d little bytes number) little bytes place number (word little bytes offset - (i + 1)) (offset + 2 + 12 * (i + 1)) in
+  none-of d little bytes place number offset
+    (goes ∙ ap (join (Some (fresh, visited))) (goes-one d little bytes place number offset i less ∙ ap (λ o. join o rest) one))
+
+pub goes-end : (d : ℕ) (little : Bool) (bytes : List ℕ) (place : Place) (number offset i : ℕ) (fresh : List Entry) (visited : List ℕ)
+    → word little bytes offset ≤ i → offset + 2 + 12 * word little bytes offset + 4 ≤ length bytes
+    → Goes d little bytes place number offset i fresh visited
+    → directory (suc d) little bytes place number offset ≡ Some ((fresh, visited), long little bytes (offset + 2 + 12 * word little bytes offset))
+goes-end d little bytes place number offset i fresh visited done long' goes =
+  let yes' : (leb (offset + 2) (length bytes) && leb (offset + 2 + 12 * word little bytes offset + 4) (length bytes)) ≡ true = grind only long' in
+  let none : word little bytes offset - i ≡ 0 = omega only done in
+  let all = goes ∙ ap (λ n. join (Some (fresh, visited)) (entries (below d little bytes number) little bytes place number n (offset + 2 + 12 * i))) none
+    ∙ join-nothing (Some (fresh, visited)) in
+  rw (yes', all) refl
+
+-- What the whole directory gives, if it gives anything, goes on with what the next entry gives.
+goes-some : (d : ℕ) (little : Bool) (bytes : List ℕ) (place : Place) (number offset i : ℕ) (fresh : List Entry) (visited : List ℕ)
+    → i < word little bytes offset → Goes d little bytes place number offset i fresh visited
+    → (f : List Entry) (v : List ℕ) (next : ℕ) → directory (suc d) little bytes place number offset ≡ Some ((f, v), next)
+    → (g : List Entry) × (w more : List ℕ)
+      × (one_entry (below d little bytes number) little bytes place number (offset + 2 + 12 * i) ≡ Some (g, w)) × (v ≡ (visited ++ w) ++ more)
+goes-some d little bytes place number offset i fresh visited less goes f v next is =
+  by (leb (offset + 2) (length bytes) && leb (offset + 2 + 12 * word little bytes offset + 4) (length bytes)) refl
+    (join (Some ([], [ offset ])) (entries (below d little bytes number) little bytes place number (word little bytes offset) (offset + 2))) refl
+  where
+    by : (c : Bool) → (leb (offset + 2) (length bytes) && leb (offset + 2 + 12 * word little bytes offset + 4) (length bytes)) ≡ c
+        → (o : Option Found)
+        → join (Some ([], [ offset ])) (entries (below d little bytes number) little bytes place number (word little bytes offset) (offset + 2)) ≡ o
+        → (g : List Entry) × (w more : List ℕ)
+          × (one_entry (below d little bytes number) little bytes place number (offset + 2 + 12 * i) ≡ Some (g, w)) × (v ≡ (visited ++ w) ++ more)
+    by false c _ _ = absurd (none-some (sym (rw c refl) ∙ is))
+    by true c None o = absurd (none-some (sym (rw (c, o) refl) ∙ is))
+    by true c (Some (f', v')) o =
+      let same : ◌≡◌ {A = Option Directory} (Some ((f', v'), long little bytes (offset + 2 + 12 * word little bytes offset))) (Some ((f, v), next)) = sym (rw (c, o) refl) ∙ is in
+      let v_is : v' ≡ v = ap (λ (x : Directory). x.0.1) (some-same same) in
+      let rest = entries (below d little bytes number) little bytes place number (word little bytes offset - (i + 1)) (offset + 2 + 12 * (i + 1)) in
+      let one = one_entry (below d little bytes number) little bytes place number (offset + 2 + 12 * i) in
+      let (_, _, f2, v2, first, second, _, v_all) = split-join (Some (fresh, visited)) (join one rest) f' v'
+        (sym (ap (join (Some (fresh, visited))) (goes-one d little bytes place number offset i less)) ∙ sym goes ∙ o) in
+      let (g, w, _, more, one_is, _, _, v2_is) = split-join one rest f2 v2 second in
+      let visited_is = ap (λ (x : Found). x.1) (some-same first) in
+      ( g, w, more, one_is
+      , sym v_is ∙ v_all ∙ ap (λ l. l ++ v2) (sym visited_is) ∙ ap (λ l. visited ++ l) v2_is ∙ sym (append_assoc visited w more) )
+
+-- The directory that an entry points to was refused.
+pub inner-refused : (d : ℕ) (little : Bool) (bytes : List ℕ) (place inside : Place) (number offset i target : ℕ) (fresh : List Entry)
+    (all visited : List ℕ) → i < word little bytes offset → Goes d little bytes place number offset i fresh visited
+    → one_entry (below d little bytes number) little bytes place number (offset + 2 + 12 * i) ≡ last (directory d little bytes inside number target)
+    → ((f : List Entry) (v : List ℕ) (next : ℕ) → directory d little bytes inside number target ≡ Some ((f, v), next)
+        → distinct ((all ++ visited) ++ v) ≡ true → ⊥)
+    → (f : List Entry) (v : List ℕ) (next : ℕ) → directory (suc d) little bytes place number offset ≡ Some ((f, v), next)
+    → distinct (all ++ v) ≡ true → ⊥
+inner-refused d little bytes place inside number offset i target fresh all visited less goes one refused f v next is apart =
+  let (g, w, more, one_is, v_is) = goes-some d little bytes place number offset i fresh visited less goes f v next is in
+  let given = last-some (directory d little bytes inside number target) g w (sym one ∙ one_is) in
+  let shape : all ++ v ≡ ((all ++ visited) ++ w) ++ more =
+    ap (λ l. all ++ l) v_is ∙ sym (append_assoc all (visited ++ w) more) ∙ ap (λ l. l ++ more) (sym (append_assoc all visited w)) in
+  refused g w 0 given (distinct-front ((all ++ visited) ++ w) more (ap distinct (sym shape) ∙ apart))
+
+-- ---- One entry
+
+pub entry-lost : (next : Place → ℕ → Option Directory) (little : Bool) (bytes : List ℕ) (place : Place) (number at : ℕ)
+    → value_of little bytes at ≡ None → one_entry next little bytes place number at ≡ None
+entry-lost next little bytes place number at none = rw none refl
+
+pub entry-plain : (next : Place → ℕ → Option Directory) (little : Bool) (bytes : List ℕ) (place : Place) (number at value : ℕ)
+    → value_of little bytes at ≡ Some value → inner place (word little bytes at) ≡ None
+    → one_entry next little bytes place number at ≡ Some ([ entry little bytes place number at value ], [])
+entry-plain next little bytes place number at value is none = rw (is, none) refl
+
+pub entry-blind : (next : Place → ℕ → Option Directory) (little : Bool) (bytes : List ℕ) (place inside : Place) (number at value : ℕ)
+    → value_of little bytes at ≡ Some value → inner place (word little bytes at) ≡ Some inside
+    → pointer little bytes (word little bytes (at + 2)) (long little bytes (at + 4)) value ≡ None
+    → one_entry next little bytes place number at ≡ None
+entry-blind next little bytes place inside number at value is some none = rw (is, some, none) refl
+
+pub entry-points : (next : Place → ℕ → Option Directory) (little : Bool) (bytes : List ℕ) (place inside : Place) (number at value target : ℕ)
+    → value_of little bytes at ≡ Some value → inner place (word little bytes at) ≡ Some inside
+    → pointer little bytes (word little bytes (at + 2)) (long little bytes (at + 4)) value ≡ Some target
+    → one_entry next little bytes place number at ≡ last (next inside target)
+entry-points next little bytes place inside number at value target is some points = rw (is, some, points) refl
+
+pub value-fits : (little : Bool) (bytes : List ℕ) (at value : ℕ) → at + 12 ≤ length bytes → value_of little bytes at ≡ Some value
+    → value + unit (word little bytes (at + 2)) * long little bytes (at + 4) ≤ length bytes
+value-fits little bytes at value room is = by (leb size 4) (leb (long little bytes (at + 8) + size) (length bytes)) refl refl
+  where
+    size : ℕ
+    size = unit (word little bytes (at + 2)) * long little bytes (at + 4)
+    by : (a b : Bool) → leb size 4 ≡ a → leb (long little bytes (at + 8) + size) (length bytes) ≡ b → value + size ≤ length bytes
+    by true _ a _ =
+      let same : at + 8 ≡ value = some-same (sym (rw a refl) ∙ is) in
+      let small : size ≤ 4 = grind only a in
+      omega only (same, small, room)
+    by false true a b =
+      let same : long little bytes (at + 8) ≡ value = some-same (sym (rw (a, b) refl) ∙ is) in
+      let fits : long little bytes (at + 8) + size ≤ length bytes = grind only b in
+      omega only (same, fits)
+    by false false a b = absurd (none-some (sym (rw (a, b) refl) ∙ is))
+
+-- ---- Every value is in the data
+
+abbrev pub Fit : List ℕ → List Entry → Type 0
+Fit bytes list = (i : ℕ) (it : Entry) → get_elem? list i ≡ Some it → it.offset + unit it.kind * it.count ≤ length bytes
+
+fit-both : (bytes : List ℕ) (one two : List Entry) → Fit bytes one → Fit bytes two → Fit bytes (one ++ two)
+fit-both bytes one two first second i it at = elim (in-either one two i it at) [ inl (j, here) ↦ first j it here | inr (j, here) ↦ second j it here ]
+
+fit-one : (next : Place → ℕ → Option Directory) (little : Bool) (bytes : List ℕ) (place : Place) (number at : ℕ) → at + 12 ≤ length bytes
+    → ((inside : Place) (target : ℕ) (f : List Entry) (v : List ℕ) (n : ℕ) → next inside target ≡ Some ((f, v), n) → Fit bytes f)
+    → (f : List Entry) (v : List ℕ) → one_entry next little bytes place number at ≡ Some (f, v) → Fit bytes f
+fit-one next little bytes place number at room fits f v is = by (value_of little bytes at) refl (inner place (word little bytes at)) refl
+  where
+    by : (o : Option ℕ) → value_of little bytes at ≡ o → (p : Option Place) → inner place (word little bytes at) ≡ p → Fit bytes f
+    by None o _ _ = absurd (none-some (sym (entry-lost next little bytes place number at o) ∙ is))
+    by (Some value) o None p =
+      let same : [ entry little bytes place number at value ] ≡ f =
+        ap (λ (x : Found). x.0) (some-same (sym (entry-plain next little bytes place number at value o p) ∙ is)) in
+      subst (Fit bytes) same (λ i it here. alone i it here (value-fits little bytes at value room o))
+      where
+        alone : (i : ℕ) (it : Entry) → get_elem? [ entry little bytes place number at value ] i ≡ Some it
+            → value + unit (word little bytes (at + 2)) * long little bytes (at + 4) ≤ length bytes
+            → it.offset + unit it.kind * it.count ≤ length bytes
+        alone zero it here fine = subst (λ (e : Entry). e.offset + unit e.kind * e.count ≤ length bytes) (some-same here) fine
+        alone (suc i) it here fine = absurd (none-some here)
+    by (Some value) o (Some inside) p = points (pointer little bytes (word little bytes (at + 2)) (long little bytes (at + 4)) value) refl
+      where
+        points : (t : Option ℕ) → pointer little bytes (word little bytes (at + 2)) (long little bytes (at + 4)) value ≡ t → Fit bytes f
+        points None t = absurd (none-some (sym (entry-blind next little bytes place inside number at value o p t) ∙ is))
+        points (Some target) t =
+          fits inside target f v 0 (last-some (next inside target) f v (sym (entry-points next little bytes place inside number at value target o p t) ∙ is))
+
+fit-entries : (next : Place → ℕ → Option Directory) (little : Bool) (bytes : List ℕ) (place : Place) (number count at : ℕ)
+    → at + 12 * count ≤ length bytes
+    → ((inside : Place) (target : ℕ) (f : List Entry) (v : List ℕ) (n : ℕ) → next inside target ≡ Some ((f, v), n) → Fit bytes f)
+    → (f : List Entry) (v : List ℕ) → entries next little bytes place number count at ≡ Some (f, v) → Fit bytes f
+fit-entries next little bytes place number zero at room fits f v is =
+  subst (Fit bytes) (ap (λ (x : Found). x.0) (some-same is)) (λ i it here. absurd (none-some here))
+fit-entries next little bytes place number (suc count) at room fits f v is =
+  let (fa, va, fb, vb, one, two, f_is, _) =
+    split-join (one_entry next little bytes place number at) (entries next little bytes place number count (at + 12)) f v is in
+  subst (Fit bytes) (sym f_is) (fit-both bytes fa fb
+    (fit-one next little bytes place number at (omega only room) fits fa va one)
+    (fit-entries next little bytes place number count (at + 12) (omega only room) fits fb vb two))
+
+pub fit-directory : (d : ℕ) (little : Bool) (bytes : List ℕ) (place : Place) (number at : ℕ) (f : List Entry) (v : List ℕ) (n : ℕ)
+    → directory d little bytes place number at ≡ Some ((f, v), n) → Fit bytes f
+fit-directory zero little bytes place number at f v n is = absurd (none-some is)
+fit-directory (suc d) little bytes place number at f v n is =
+  by (leb (at + 2) (length bytes) && leb (at + 2 + 12 * word little bytes at + 4) (length bytes)) refl
+    (join (Some ([], [ at ])) (entries (below d little bytes number) little bytes place number (word little bytes at) (at + 2))) refl
+    (λ inside target. fit-directory d little bytes inside number target)
+  where
+    by : (c : Bool) → (leb (at + 2) (length bytes) && leb (at + 2 + 12 * word little bytes at + 4) (length bytes)) ≡ c
+        → (o : Option Found)
+        → join (Some ([], [ at ])) (entries (below d little bytes number) little bytes place number (word little bytes at) (at + 2)) ≡ o
+        → ((inside : Place) (target : ℕ) (f : List Entry) (v : List ℕ) (n : ℕ) → directory d little bytes inside number target ≡ Some ((f, v), n) → Fit bytes f)
+        → Fit bytes f
+    by false c _ _ _ = absurd (none-some (sym (rw c refl) ∙ is))
+    by true c None o _ = absurd (none-some (sym (rw (c, o) refl) ∙ is))
+    by true c (Some (f', v')) o fits =
+      let same : ◌≡◌ {A = Option Directory} (Some ((f', v'), long little bytes (at + 2 + 12 * word little bytes at))) (Some ((f, v), n)) = sym (rw (c, o) refl) ∙ is in
+      let (fa, _, fb, vb, one, two, f_is, _) =
+        split-join (Some ([], [ at ])) (entries (below d little bytes number) little bytes place number (word little bytes at) (at + 2)) f' v' o in
+      let room : at + 2 + 12 * word little bytes at ≤ length bytes = grind only c in
+      let empty : [] ≡ fa = ap (λ (x : Found). x.0) (some-same one) in
+      subst (Fit bytes) (ap (λ l. l ++ fb) empty ∙ sym f_is ∙ ap (λ (x : Directory). x.0.0) (some-same same))
+        (fit-entries (below d little bytes number) little bytes place number (word little bytes at) (at + 2) room fits fb vb two)
+
+pub chain-ends : (left : ℕ) (little : Bool) (bytes : List ℕ) (number at : ℕ) → at ≡ 0 → chain left little bytes number at ≡ Some ([], [])
+chain-ends zero little bytes number at is = let yes' : eqb at 0 ≡ true = grind only is in rw yes' refl
+chain-ends (suc left) little bytes number at is = let yes' : eqb at 0 ≡ true = grind only is in rw yes' refl
+
+fit-nothing : (bytes : List ℕ) (given : Option Found) (f : List Entry) (v : List ℕ) → given ≡ Some ([], []) → given ≡ Some (f, v) → Fit bytes f
+fit-nothing bytes given f v none is =
+  let same : ◌≡◌ {A = Found} ([], []) (f, v) = some-same (sym none ∙ is) in
+  subst (Fit bytes) (ap (λ (x : Found). x.0) same) (λ i it here. absurd (none-some here))
+
+pub fit-chain : (left : ℕ) (little : Bool) (bytes : List ℕ) (number at : ℕ) (f : List Entry) (v : List ℕ)
+    → chain left little bytes number at ≡ Some (f, v) → Fit bytes f
+fit-chain zero little bytes number at f v is = by (eqb at 0) refl
+  where
+    by : (c : Bool) → eqb at 0 ≡ c → Fit bytes f
+    by true c = fit-nothing bytes (chain zero little bytes number at) f v (chain-ends zero little bytes number at (let z : at ≡ 0 = grind only c in z)) is
+    by false c = absurd (none-some (sym (rw c refl) ∙ is))
+fit-chain (suc left) little bytes number at f v is =
+  by (eqb at 0) refl (directory 3 little bytes Place.Tiff number at) refl (fit-chain left little bytes (number + 1))
+  where
+    by : (c : Bool) → eqb at 0 ≡ c → (o : Option Directory) → directory 3 little bytes Place.Tiff number at ≡ o
+        → ((at : ℕ) (f : List Entry) (v : List ℕ) → chain left little bytes (number + 1) at ≡ Some (f, v) → Fit bytes f) → Fit bytes f
+    by true c _ _ _ = fit-nothing bytes (chain (suc left) little bytes number at) f v (chain-ends (suc left) little bytes number at (let z : at ≡ 0 = grind only c in z)) is
+    by false c None o _ = absurd (none-some (sym (rw (c, o) refl) ∙ is))
+    by false c (Some ((f', v'), next)) o fits =
+      let (fa, va, fb, vb, one, two, f_is, _) =
+        split-join (Some (f', v')) (chain left little bytes (number + 1) next) f v (sym (rw (c, o) refl) ∙ is) in
+      subst (Fit bytes) (sym f_is) (fit-both bytes fa fb
+        (subst (Fit bytes) (ap (λ (x : Found). x.0) (some-same one)) (fit-directory 3 little bytes Place.Tiff number at f' v' next o))
+        (fits next fb vb two))
+
+-- ---- The chain
+
+pub chain-full : (little : Bool) (bytes : List ℕ) (number at : ℕ) → (at ≡ 0 → ⊥) → 8 ≤ number → chain (8 - number) little bytes number at ≡ None
+chain-full little bytes number at more full =
+  let no' : eqb at 0 ≡ false = grind only more in
+  ap (λ n. chain n little bytes number at) (let none : 8 - number ≡ 0 = omega only full in none) ∙ rw no' refl
+
+pub chain-lost : (little : Bool) (bytes : List ℕ) (number at : ℕ) → (at ≡ 0 → ⊥) → number < 8
+    → directory 3 little bytes Place.Tiff number at ≡ None → chain (8 - number) little bytes number at ≡ None
+chain-lost little bytes number at more less none =
+  let no' : eqb at 0 ≡ false = grind only more in
+  ap (λ n. chain n little bytes number at) (let left : 8 - number ≡ suc (8 - (number + 1)) = omega only less in left) ∙ rw (no', none) refl
+
+pub chain-next : (little : Bool) (bytes : List ℕ) (number at next : ℕ) (f : List Entry) (v : List ℕ) → (at ≡ 0 → ⊥) → number < 8
+    → directory 3 little bytes Place.Tiff number at ≡ Some ((f, v), next)
+    → chain (8 - number) little bytes number at ≡ join (Some (f, v)) (chain (8 - (number + 1)) little bytes (number + 1) next)
+chain-next little bytes number at next f v more less is =
+  let no' : eqb at 0 ≡ false = grind only more in
+  ap (λ n. chain n little bytes number at) (let left : 8 - number ≡ suc (8 - (number + 1)) = omega only less in left) ∙ rw (no', is) refl
+
+pub tiff-is : (bytes : List ℕ) (little : Bool) → 8 ≤ length bytes → order bytes ≡ Some little → word little bytes 2 ≡ 42
+    → tiff bytes ≡ judged little (chain 8 little bytes 0 (long little bytes 4))
+tiff-is bytes little room is two =
+  let yes' : leb 8 (length bytes) ≡ true = grind only room in
+  let here : eqb (word little bytes 2) 42 ≡ true = grind only two in
+  ap (λ c. cond c (ordered bytes (order bytes)) None) yes' ∙ ap (ordered bytes) is
+    ∙ ap (λ c. cond c (judged little (chain 8 little bytes 0 (long little bytes 4))) None) here
+
+-- A directory of the chain was refused.
+pub chain-refused : (little : Bool) (bytes : List ℕ) (number at : ℕ) (before : List Entry) (visited : List ℕ) → (at ≡ 0 → ⊥) → number < 8
+    → ((f : List Entry) (v : List ℕ) (next : ℕ) → directory 3 little bytes Place.Tiff number at ≡ Some ((f, v), next)
+        → distinct (visited ++ v) ≡ true → ⊥)
+    → judged little (join (Some (before, visited)) (chain (8 - number) little bytes number at)) ≡ None
+chain-refused little bytes number at before visited more less refused = by (directory 3 little bytes Place.Tiff number at) refl
+  where
+    by : (o : Option Directory) → directory 3 little bytes Place.Tiff number at ≡ o
+        → judged little (join (Some (before, visited)) (chain (8 - number) little bytes number at)) ≡ None
+    by None o = ap (λ c. judged little (join (Some (before, visited)) c)) (chain-lost little bytes number at more less o)
+    by (Some ((f, v), next)) o =
+      ap (λ c. judged little (join (Some (before, visited)) c)) (chain-next little bytes number at next f v more less o)
+        ∙ rest (chain (8 - (number + 1)) little bytes (number + 1) next)
+      where
+        rest : (c : Option Found) → judged little (join (Some (before, visited)) (join (Some (f, v)) c)) ≡ None
+        rest None = refl
+        rest (Some (g, w)) = apart (distinct (visited ++ (v ++ w))) refl
+          where
+            apart : (c : Bool) → distinct (visited ++ (v ++ w)) ≡ c
+                → judged little (join (Some (before, visited)) (join (Some (f, v)) (Some (g, w)))) ≡ None
+            apart true c = absurd (refused f v next o (distinct-front (visited ++ v) w (ap distinct (append_assoc visited v w) ∙ c)))
+            apart false c = rw c refl
+
+pub fit-tiff : (bytes : List ℕ) (little : Bool) (c : Option Found) (left number at : ℕ) → chain left little bytes number at ≡ c
+    → (list : List Entry) → judged little c ≡ Some (little, list) → Fit bytes list
+fit-tiff bytes little None left number at is list given = absurd (none-some given)
+fit-tiff bytes little (Some (f, v)) left number at is list given = by (distinct v) refl
+  where
+    by : (c : Bool) → distinct v ≡ c → Fit bytes list
+    by true c =
+      let whole : ◌≡◌ {A = Option (Bool × List Entry)} (Some (little, f)) (Some (little, list)) = sym (rw c refl) ∙ given in
+      subst (Fit bytes) (ap (λ (x : Bool × List Entry). x.1) (some-same whole)) (fit-chain left little bytes number at f v is)
+    by false c = absurd (none-some (sym (rw c refl) ∙ given))
+
+-- ---- The loop over the entries
+
+pub last-none : (given : Option Directory) (found : Found) (next : ℕ) → given ≡ Some (found, next) → (next ≡ 0 → ⊥) → last given ≡ None
+last-none given (f, v) next is more =
+  let no' : eqb next 0 ≡ false = grind only more in
+  ap last is ∙ rw no' refl
+
+pub last-zero : (given : Option Directory) (found : Found) (next : ℕ) → given ≡ Some (found, next) → next ≡ 0 → last given ≡ Some found
+last-zero given (f, v) next is zero' =
+  let yes' : eqb next 0 ≡ true = grind only zero' in
+  ap last is ∙ rw yes' refl
+
+pub directory-self : (d : ℕ) (little : Bool) (bytes : List ℕ) (place : Place) (number offset : ℕ) (f : List Entry) (v : List ℕ) (next : ℕ)
+    → directory d little bytes place number offset ≡ Some ((f, v), next) → (more : List ℕ) × (v ≡ [ offset ] ++ more)
+directory-self zero little bytes place number offset f v next is = absurd (none-some is)
+directory-self (suc d) little bytes place number offset f v next is =
+  by (leb (offset + 2) (length bytes) && leb (offset + 2 + 12 * word little bytes offset + 4) (length bytes)) refl
+    (join (Some ([], [ offset ])) (entries (below d little bytes number) little bytes place number (word little bytes offset) (offset + 2))) refl
+  where
+    by : (c : Bool) → (leb (offset + 2) (length bytes) && leb (offset + 2 + 12 * word little bytes offset + 4) (length bytes)) ≡ c
+        → (o : Option Found)
+        → join (Some ([], [ offset ])) (entries (below d little bytes number) little bytes place number (word little bytes offset) (offset + 2)) ≡ o
+        → (more : List ℕ) × (v ≡ [ offset ] ++ more)
+    by false c _ _ = absurd (none-some (sym (rw c refl) ∙ is))
+    by true c None o = absurd (none-some (sym (rw (c, o) refl) ∙ is))
+    by true c (Some (f', v')) o =
+      let same : ◌≡◌ {A = Option Directory} (Some ((f', v'), long little bytes (offset + 2 + 12 * word little bytes offset))) (Some ((f, v), next)) =
+        sym (rw (c, o) refl) ∙ is in
+      let (_, _, _, vb, one, _, _, v_is) =
+        split-join (Some ([], [ offset ])) (entries (below d little bytes number) little bytes place number (word little bytes offset) (offset + 2)) f' v' o in
+      (vb, ap (λ (x : Directory). x.0.1) (sym (some-same same)) ∙ v_is ∙ ap (λ l. l ++ vb) (ap (λ (x : Found). x.1) (sym (some-same one))))
+
+abbrev pub Going : (len d : ℕ) → (little : Bool) → List ℕ → Place → (number offset i : ℕ) → (all : List ℕ) → (before now : List Entry)
+    → (few : List ℕ) → (marks : List Bool) → Type 0
+Going len d little bytes place number offset i all before now few marks = (fresh : List Entry) × (visited : List ℕ) × (now ≡ before ++ fresh)
+    × Holds len few marks (all ++ visited) × (distinct (all ++ visited) ≡ true) × Goes d little bytes place number offset i fresh visited
+
+pub going-step : (len d : ℕ) (little : Bool) (bytes : List ℕ) (place : Place) (number offset i : ℕ) (all : List ℕ) (before now now' : List Entry)
+    (few : List ℕ) (marks : List Bool) (fresh f : List Entry) (visited v : List ℕ)
+    → i < word little bytes offset → now ≡ before ++ fresh → Goes d little bytes place number offset i fresh visited
+    → one_entry (below d little bytes number) little bytes place number (offset + 2 + 12 * i) ≡ Some (f, v)
+    → now' ≡ now ++ f → Holds len few marks ((all ++ visited) ++ v) → distinct ((all ++ visited) ++ v) ≡ true
+    → Going len d little bytes place number offset (i + 1) all before now' few marks
+going-step len d little bytes place number offset i all before now now' few marks fresh f visited v less now_is goes one now'_is held apart =
+  let shape = append_assoc all visited v in
+  ( fresh ++ f, visited ++ v, now'_is ∙ ap (λ l. l ++ f) now_is ∙ append_assoc before fresh f
+  , subst (Holds len few marks) shape held, subst (λ l. distinct l ≡ true) shape apart
+  , goes-next d little bytes place number offset i fresh f visited v less goes one )
+
+-- ---- The header
+
+pub join-empty : (c : Option Found) → join (Some ([], [])) c ≡ c
+join-empty None = refl
+join-empty (Some _) = refl
+
+pub byte-is : (bytes : List ℕ) (i b : ℕ) → get_elem? bytes i ≡ Some b → byte bytes i ≡ b
+byte-is [] i b is = absurd (none-some is)
+byte-is (x ∷ bytes) zero b is = some-same is
+byte-is (x ∷ bytes) (suc i) b is = byte-is bytes i b is
+
+pub order-little : (bytes : List ℕ) → byte bytes 0 ≡ 73 → byte bytes 1 ≡ 73 → order bytes ≡ Some true
+order-little bytes one two = rw (one, two) refl
+
+pub order-big : (bytes : List ℕ) → byte bytes 0 ≡ 77 → byte bytes 1 ≡ 77 → order bytes ≡ Some false
+order-big bytes one two = rw (one, two) refl

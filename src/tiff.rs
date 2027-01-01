@@ -1,19 +1,15 @@
 use std::cell::OnceCell;
-use std::collections::HashSet;
 use std::fmt;
 
-use crate::endian::{Endian, BigEndian, LittleEndian};
+use rattle_exif_core::ifd::{self, Fault, Place};
+
 use crate::error::Error;
 use crate::tag::{Context, Tag, UnitPiece};
 use crate::util::atou16;
 use crate::value;
 use crate::value::Value;
-use crate::value::get_type_info;
 
 // TIFF header magic numbers [EXIF23 4.5.2].
-const TIFF_BE: u16 = 0x4d4d;
-const TIFF_LE: u16 = 0x4949;
-const TIFF_FORTY_TWO: u16 = 0x002a;
 pub const TIFF_BE_SIG: [u8; 4] = [0x4d, 0x4d, 0x00, 0x2a];
 pub const TIFF_LE_SIG: [u8; 4] = [0x49, 0x49, 0x2a, 0x00];
 
@@ -41,24 +37,14 @@ impl IfdEntry {
 
     pub fn ref_field<'a>(&'a self, data: &[u8], le: bool) -> &'a Field {
         self.field.get_or_init(|| {
-            let value = if le {
-                self.raw.parse::<LittleEndian>(data)
-            } else {
-                self.raw.parse::<BigEndian>(data)
-            };
-            Field { tag: self.tag, ifd_num: self.ifd_num, value }
+            Field { tag: self.tag, ifd_num: self.ifd_num, value: self.raw.parse(data, le) }
         })
     }
 }
 
 impl RawValue {
-    fn parse<E>(self, data: &[u8]) -> Value where E: Endian + 'static {
-        let (unitlen, parser) = get_type_info::<E>(self.typ);
-        if unitlen != 0 {
-            parser(data, self.ofs as usize, self.cnt as usize)
-        } else {
-            Value::Unknown(self.typ, self.cnt, self.ofs)
-        }
+    fn parse(self, data: &[u8], le: bool) -> Value {
+        value::decode(data, le, self.typ, self.cnt, self.ofs)
     }
 }
 
@@ -102,11 +88,11 @@ impl fmt::Display for In {
     }
 }
 
+/// The entries of a TIFF file, as the proved core finds them.
 #[derive(Debug)]
 pub struct Parser {
     pub entries: Vec<IfdEntry>,
     pub little_endian: bool,
-    seen_ifd: HashSet<u32>,
 }
 
 impl Parser {
@@ -114,140 +100,44 @@ impl Parser {
         Self {
             entries: Vec::new(),
             little_endian: false,
-            seen_ifd: HashSet::new(),
         }
     }
 
     pub fn parse(&mut self, data: &[u8]) -> Result<(), Error> {
-        // Check the byte order and call the real parser.
-        if data.len() < 8 {
-            return Err(Error::InvalidFormat("Truncated TIFF header"));
-        }
-        match BigEndian::loadu16(data, 0) {
-            TIFF_BE => {
-                self.little_endian = false;
-                self.parse_header::<BigEndian>(data)
-            },
-            TIFF_LE => {
-                self.little_endian = true;
-                self.parse_header::<LittleEndian>(data)
-            },
-            _ => Err(Error::InvalidFormat("Invalid TIFF byte order")),
-        }
-    }
-
-    fn parse_header<E>(&mut self, data: &[u8])
-                       -> Result<(), Error> where E: Endian + 'static {
-        // Parse the rest of the header (42 and the IFD offset).
-        if E::loadu16(data, 2) != TIFF_FORTY_TWO {
-            return Err(Error::InvalidFormat("Invalid forty two"));
-        }
-        let ifd_offset = E::loadu32(data, 4) as usize;
-        self.parse_body::<E>(data, ifd_offset)
-    }
-
-    fn parse_body<E>(&mut self, data: &[u8], mut ifd_offset: usize)
-                     -> Result<(), Error> where E: Endian + 'static {
-        let mut ifd_num_ck = Some(0);
-        while ifd_offset != 0 {
-            let ifd_num = ifd_num_ck
-                .ok_or(Error::InvalidFormat("Too many IFDs"))?;
-            // Limit the number of IFDs to defend against resource exhaustion
-            // attacks.
-            if ifd_num >= 8 {
-                return Err(Error::InvalidFormat("Limit the IFD count to 8"));
-            }
-            ifd_offset = self.parse_ifd::<E>(
-                data, ifd_offset, Context::Tiff, ifd_num)?;
-            ifd_num_ck = ifd_num.checked_add(1);
+        let parsed = ifd::parse(data).map_err(|fault| Error::InvalidFormat(message(fault)))?;
+        self.little_endian = parsed.little;
+        self.entries = Vec::with_capacity(parsed.entries.len());
+        for entry in parsed.entries {
+            let ctx = match entry.place {
+                Place::Tiff => Context::Tiff,
+                Place::Exif => Context::Exif,
+                Place::Gps => Context::Gps,
+                Place::Interop => Context::Interop,
+            };
+            self.entries.push(IfdEntry {
+                tag: Tag(ctx, entry.tag),
+                ifd_num: In(entry.number),
+                raw: RawValue { typ: entry.kind, cnt: entry.count, ofs: entry.offset as u32 },
+                field: OnceCell::new(),
+            });
         }
         Ok(())
     }
+}
 
-    // Parse IFD [EXIF23 4.6.2].
-    fn parse_ifd<E>(&mut self, data: &[u8],
-                    mut offset: usize, ctx: Context, ifd_num: u16)
-                    -> Result<usize, Error> where E: Endian + 'static {
-        // Count (the number of the entries).
-        if data.len() < offset || data.len() - offset < 2 {
-            return Err(Error::InvalidFormat("Truncated IFD count"));
-        }
-        let count = E::loadu16(data, offset) as usize;
-        // Do not parse an already visited IFD again to prevent O(n^3)
-        // memory allocation attack, which can be caused by 3-level nested
-        // IFDs (e.g., IFD -- Exif IFD -- Interop IFD).
-        if !self.seen_ifd.insert(offset as u32) {
-            return Err(Error::InvalidFormat("Already visited IFD detected"));
-        }
-        offset += 2;
-
-        // Array of entries.
-        for _ in 0..count {
-            if data.len() - offset < 12 {
-                return Err(Error::InvalidFormat("Truncated IFD"));
-            }
-            let entry = Self::parse_ifd_entry::<E>(data, offset);
-            offset += 12;
-            let (tag, raw) = entry?;
-
-            // No infinite recursion will occur because the context is not
-            // recursively defined.
-            let tag = Tag(ctx, tag);
-            let child_ctx = match tag {
-                Tag::ExifIFDPointer => Context::Exif,
-                Tag::GPSInfoIFDPointer => Context::Gps,
-                Tag::InteropIFDPointer => Context::Interop,
-                _ => {
-                    self.entries.push(IfdEntry {
-                        tag, ifd_num: In(ifd_num), raw, field: OnceCell::new() });
-                    continue;
-                },
-            };
-            self.parse_child_ifd::<E>(data, raw, child_ctx, ifd_num)?;
-        }
-
-        // Offset to the next IFD.
-        if data.len() - offset < 4 {
-            return Err(Error::InvalidFormat("Truncated next IFD offset"));
-        }
-        let next_ifd_offset = E::loadu32(data, offset);
-        Ok(next_ifd_offset as usize)
-    }
-
-    fn parse_ifd_entry<E>(data: &[u8], offset: usize)
-                          -> Result<(u16, RawValue), Error> where E: Endian + 'static {
-        // The size of entry has been checked in parse_ifd().
-        let tag = E::loadu16(data, offset);
-        let typ = E::loadu16(data, offset + 2);
-        let cnt = E::loadu32(data, offset + 4);
-        let valofs_at = offset + 8;
-        let (unitlen, _parser) = get_type_info::<E>(typ);
-        let vallen = unitlen.checked_mul(cnt as usize).ok_or(
-            Error::InvalidFormat("Invalid entry count"))?;
-        let raw = if vallen <= 4 {
-            RawValue { typ, cnt, ofs: valofs_at as u32 }
-        } else {
-            let ofs = E::loadu32(data, valofs_at) as usize;
-            if data.len() < ofs || data.len() - ofs < vallen {
-                return Err(Error::InvalidFormat("Truncated field value"));
-            }
-            RawValue { typ, cnt, ofs: ofs as u32 }
-        };
-        Ok((tag, raw))
-    }
-
-    fn parse_child_ifd<E>(&mut self, data: &[u8],
-                          pointer: RawValue, ctx: Context, ifd_num: u16)
-                          -> Result<(), Error> where E: Endian + 'static {
-        // A pointer field has type == LONG and count == 1, so the
-        // value (IFD offset) must be embedded in the "value offset"
-        // element of the field.
-        let ofs = pointer.parse::<E>(data).get_uint(0).ok_or(
-            Error::InvalidFormat("Invalid pointer"))? as usize;
-        match self.parse_ifd::<E>(data, ofs, ctx, ifd_num)? {
-            0 => Ok(()),
-            _ => Err(Error::InvalidFormat("Unexpected next IFD")),
-        }
+fn message(fault: Fault) -> &'static str {
+    match fault {
+        Fault::TruncatedHeader => "Truncated TIFF header",
+        Fault::ByteOrder => "Invalid TIFF byte order",
+        Fault::FortyTwo => "Invalid forty two",
+        Fault::TooMany => "Limit the IFD count to 8",
+        Fault::TruncatedCount => "Truncated IFD count",
+        Fault::Visited => "Already visited IFD detected",
+        Fault::TruncatedDirectory => "Truncated IFD",
+        Fault::TruncatedNext => "Truncated next IFD offset",
+        Fault::TruncatedValue => "Truncated field value",
+        Fault::Pointer => "Invalid pointer",
+        Fault::NextOfInner => "Unexpected next IFD",
     }
 }
 

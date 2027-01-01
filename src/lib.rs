@@ -103,6 +103,82 @@ mod tests {
         check(webp);
     }
 
+    /// Big-endian TIFF data with these directories, each of LONG entries and the offset of the next.
+    fn directories(list: &[(&[(u16, u32)], u32)]) -> Vec<u8> {
+        let mut out = b"MM\0\x2a\0\0\0\x08".to_vec();
+        for (entries, next) in list {
+            out.extend_from_slice(&(entries.len() as u16).to_be_bytes());
+            for (tag, value) in entries.iter() {
+                out.extend_from_slice(&tag.to_be_bytes());
+                out.extend_from_slice(&[0, 4, 0, 0, 0, 1]);
+                out.extend_from_slice(&value.to_be_bytes());
+            }
+            out.extend_from_slice(&next.to_be_bytes());
+        }
+        out
+    }
+
+    fn refusal(data: Vec<u8>) -> String {
+        match Reader::new().read_raw(data) {
+            Ok(exif) => format!("{} fields", exif.fields().len()),
+            Err(why) => why.to_string(),
+        }
+    }
+
+    #[test]
+    fn refuses_offsets_that_loop() {
+        // A directory of one entry takes 18 bytes.
+        assert_eq!(refusal(directories(&[(&[(0x100, 1)], 26), (&[(0x100, 2)], 0)])), "2 fields");
+        assert_eq!(refusal(directories(&[(&[(0x100, 1)], 8)])), "Already visited IFD detected");
+        assert_eq!(refusal(directories(&[(&[(0x100, 1)], 26), (&[(0x100, 2)], 8)])), "Already visited IFD detected");
+        assert_eq!(refusal(directories(&[(&[(0x8769, 8)], 0)])), "Already visited IFD detected");
+        assert_eq!(refusal(directories(&[(&[(0x8769, 26)], 26), (&[], 0)])), "Already visited IFD detected");
+        assert_eq!(refusal(directories(&[(&[(0x8769, 26)], 0), (&[], 8)])), "Unexpected next IFD");
+    }
+
+    #[test]
+    fn refuses_offsets_outside() {
+        assert_eq!(refusal(directories(&[(&[], 14)])), "Truncated IFD count");
+        assert_eq!(refusal(directories(&[(&[], u32::MAX)])), "Truncated IFD count");
+        assert_eq!(refusal(directories(&[(&[(0x8825, u32::MAX)], 0)])), "Truncated IFD count");
+        let mut data = directories(&[(&[(0x100, 23)], 0)]);
+        // Two LONGs at 19 would end after the 26 bytes, and at 18 with them.
+        data[17] = 2;
+        data[21] = 19;
+        assert_eq!(refusal(data.clone()), "Truncated field value");
+        data[21] = 18;
+        assert_eq!(refusal(data.clone()), "1 fields");
+        data[17] = 1;
+        data.pop();
+        assert_eq!(refusal(data.clone()), "Truncated next IFD offset");
+        data.truncate(21);
+        assert_eq!(refusal(data), "Truncated IFD");
+    }
+
+    #[test]
+    fn reads_many_directories_and_finds_one_that_comes_twice() {
+        let pointers = 60_000;
+        let first = 8 + 2 + 12 * pointers + 4;
+        let mut list: Vec<(u16, u32)> = Vec::new();
+        for i in 0..pointers {
+            list.push((0x8769, first + 18 * i));
+        }
+        let all = |list: &[(u16, u32)]| {
+            let one: &[(u16, u32)] = &[(0xa002, 7)];
+            let mut given = vec![(list, 0)];
+            for _ in 0..pointers {
+                given.push((one, 0));
+            }
+            directories(&given)
+        };
+        assert_eq!(refusal(all(&list)), "60000 fields");
+        for (from, to) in [(59_999, 0), (40, 39), (33, 32), (32, 31), (5, 4)] {
+            let mut list = list.clone();
+            list[from] = list[to];
+            assert_eq!(refusal(all(&list)), "Already visited IFD detected");
+        }
+    }
+
     #[test]
     fn refuses_other_files() {
         let read = |data: &[u8]| Reader::new().read_from_container(&mut Cursor::new(data.to_vec()));

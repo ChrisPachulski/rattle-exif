@@ -1,0 +1,139 @@
+-- Facts about lists.
+
+from Rattle.rattle_exif_core.specs.Number use each, texts_after
+from Rattle.rattle_exif_core.specs.Tiff use distinct, holds
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next, take_next
+from native.List use length-append, lengths, set
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false, inl, inr, leb, length, ltb, not, refl, take, true, ℕ, ⊤,
+    ◌%◌, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from native.List use get_elem?
+
+pub some-same : {A : Type 0} {x y : A} → Some x ≡ Some y → x ≡ y
+some-same {A} {x} is = ap (λ t. elim t [ Some z ↦ z | None ↦ x ]) is
+
+pub none-some : {A : Type 0} {x : A} → None ≡ Some x → ⊥
+none-some {A} {x} is = subst (λ (t : Option A). elim t [ Some _ ↦ ⊥ | None ↦ ⊤ ]) is tt
+
+pub both-ways : {c : Bool} → c ≡ true → c ≡ false → ⊥
+both-ways one two = grind only (one, two)
+
+pub at-less : {A : Type 0} (list : List A) (i : ℕ) (x : A) → get_elem? list i ≡ Some x → i < length list
+at-less [] i x is = absurd (none-some is)
+at-less (y ∷ list) zero x is = omega
+at-less (y ∷ list) (suc i) x is = let less = at-less list i x is in omega only less
+
+pub in-either : {A : Type 0} (one two : List A) (i : ℕ) (x : A) → get_elem? (one ++ two) i ≡ Some x
+    → ((j : ℕ) × (get_elem? one j ≡ Some x)) ⊎ ((j : ℕ) × (get_elem? two j ≡ Some x))
+in-either [] two i x is = inr (i, is)
+in-either (y ∷ one) two zero x is = inl (0, is)
+in-either (y ∷ one) two (suc i) x is = elim (in-either one two i x is) [ inl (j, at) ↦ inl (suc j, at) | inr later ↦ inr later ]
+
+pub get-set : {A : Type 0} (list : List A) (i : ℕ) (it : A) → i < length list → get_elem? (set list i it) i ≡ Some it
+get-set [] i it less = absurd (omega only less)
+get-set (x ∷ list) zero it _ = refl
+get-set (x ∷ list) (suc i) it less = get-set list i it (omega only less)
+
+pub get-other : {A : Type 0} (list : List A) (i j : ℕ) (it : A) → i ≢ j → get_elem? (set list i it) j ≡ get_elem? list j
+get-other [] i j it _ = refl
+get-other (x ∷ list) zero zero it other = absurd (other refl)
+get-other (x ∷ list) zero (suc j) it _ = refl
+get-other (x ∷ list) (suc i) zero it _ = refl
+get-other (x ∷ list) (suc i) (suc j) it other = get-other list i j it (λ same. other (ap suc same))
+
+pub drop-all : {A : Type 0} (n : ℕ) (list : List A) → length list ≤ n → drop n list ≡ []
+drop-all zero [] _ = refl
+drop-all (suc n) [] _ = refl
+drop-all zero (x ∷ list) short = absurd (omega only short)
+drop-all (suc n) (x ∷ list) short = drop-all n list (omega only short)
+
+pub take-all : {A : Type 0} (n : ℕ) (list : List A) → length list ≤ n → take n list ≡ list
+take-all zero [] _ = refl
+take-all (suc n) [] _ = refl
+take-all zero (x ∷ list) short = absurd (omega only short)
+take-all (suc n) (x ∷ list) short = ap (λ l. x ∷ l) (take-all n list (omega only short))
+
+-- ---- Numbers in a row
+
+-- One more element is read, of the `count - i` that are left.
+pub each-next : {A : Type 0} (read : ℕ → A) (step at count i here : ℕ) (all whole : List A) (it : A) → i < count
+    → here ≡ at + step * i → it ≡ read here
+    → all ++ each read step (at + step * i) (count - i) ≡ whole
+    → (all ++ [ it ]) ++ each read step (at + step * (i + 1)) (count - (i + 1)) ≡ whole
+each-next read step at count i here all whole it less here_is it_is is =
+  let left : count - i ≡ suc (count - (i + 1)) = omega only less in
+  let times : step * (i + 1) ≡ step * i + step = grind in
+  let place : at + step * (i + 1) ≡ at + step * i + step = omega only times in
+  append_assoc all [ it ] (each read step (at + step * (i + 1)) (count - (i + 1)))
+    ∙ ap (λ x. all ++ x ∷ each read step (at + step * (i + 1)) (count - (i + 1))) (it_is ∙ ap read here_is)
+    ∙ ap (λ p. all ++ read (at + step * i) ∷ each read step p (count - (i + 1))) place
+    ∙ ap (λ n. all ++ each read step (at + step * i) n) (sym left) ∙ is
+
+pub each-start : {A : Type 0} (read : ℕ → A) (step at count : ℕ) → each read step (at + step * 0) (count - 0) ≡ each read step at count
+each-start read step at count =
+  ap (λ p. each read step p (count - 0)) (let same : at + step * 0 ≡ at = grind in same)
+    ∙ ap (each read step at) (let same : count - 0 ≡ count = omega in same)
+
+pub each-done : {A : Type 0} (read : ℕ → A) (step at count i : ℕ) (all whole : List A) → count ≤ i
+    → all ++ each read step (at + step * i) (count - i) ≡ whole → all ≡ whole
+each-done read step at count i all whole done is =
+  sym (append-nil all) ∙ ap (λ n. all ++ each read step (at + step * i) n) (let none : 0 ≡ count - i = omega only done in none) ∙ is
+
+-- ---- Texts
+
+pub texts-end : (one : List ℕ) (rest : List ℕ) → texts_after one (0 ∷ rest) ≡ one ∷ texts_after [] rest
+texts-end [] rest = refl
+texts-end (x ∷ one) rest = refl
+
+pub texts-more : (one : List ℕ) (b : ℕ) (rest : List ℕ) → (b ≡ 0 → ⊥) → texts_after one (b ∷ rest) ≡ texts_after (one ++ [ b ]) rest
+texts-more [] b rest some = let no' : eqb b 0 ≡ false = grind only some in rw no' refl
+texts-more (x ∷ one) b rest some = let no' : eqb b 0 ≡ false = grind only some in rw no' refl
+
+pub drop-append : (n : ℕ) (one two : List ℕ) → n ≤ length one → drop n (one ++ two) ≡ drop n one ++ two
+drop-append zero one two _ = refl
+drop-append (suc n) [] two short = absurd (omega only short)
+drop-append (suc n) (x ∷ one) two short = drop-append n one two (omega only short)
+
+pub take-long : (n : ℕ) (list : List ℕ) → length (take n list) ≤ n
+take-long zero list = omega
+take-long (suc n) [] = omega
+take-long (suc n) (x ∷ list) = let shorter = take-long n list in omega only shorter
+
+pub take-size : (n : ℕ) (list : List ℕ) → n ≤ length list → length (take n list) ≡ n
+take-size zero list _ = refl
+take-size (suc n) [] short = absurd (omega only short)
+take-size (suc n) (x ∷ list) short = ap suc (take-size n list (omega only short))
+
+pub texts-last : (from : ℕ) (value : List ℕ) → from < length value → texts_after (drop from value) [] ≡ [ drop from value ]
+texts-last from [] some = absurd (omega only some)
+texts-last zero (x ∷ value) some = refl
+texts-last (suc from) (x ∷ value) some = texts-last from value (omega only some)
+
+-- ---- What a list holds
+
+pub holds-append : (at : ℕ) (one two : List ℕ) → holds at (one ++ two) ≡ (holds at one || holds at two)
+holds-append at [] two = refl
+holds-append at (x ∷ one) two = rw (holds-append at one two) (let same = either-assoc (eqb x at) (holds at one) (holds at two) in same)
+  where
+    either-assoc : (a b c : Bool) → (a || (b || c)) ≡ ((a || b) || c)
+    either-assoc true b c = refl
+    either-assoc false b c = refl
+
+pub distinct-front : (one two : List ℕ) → distinct (one ++ two) ≡ true → distinct one ≡ true
+distinct-front [] two is = refl
+distinct-front (x ∷ one) two is =
+  let (fresh, rest) : ((holds x one || holds x two) ≡ false) × (distinct (one ++ two) ≡ true) =
+    let is' = ap (λ b. not b && distinct (one ++ two)) (sym (holds-append x one two)) ∙ is in (grind only is', grind only is') in
+  let later = distinct-front one two rest in
+  grind only (fresh, later)
+
+pub distinct-more : (at : ℕ) (list : List ℕ) → distinct (list ++ [ at ]) ≡ (distinct list && not (holds at list))
+distinct-more at [] = refl
+distinct-more at (x ∷ list) =
+  let held = holds-append x list [ at ] in
+  let turned : eqb at x ≡ eqb x at = grind in
+  let later = distinct-more at list in
+  grind only (held, turned, later)

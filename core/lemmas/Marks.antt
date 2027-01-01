@@ -1,0 +1,67 @@
+-- The list of the directories that were read, and the marks that take its place.
+
+from Rattle.rattle_exif_core.specs.Tiff use Holds, distinct, holds
+from Rattle.rattle_exif_core.specs.Lemmas.Lists use
+    both-ways, distinct-front, distinct-more, drop-all, get-other, get-set, holds-append, none-some, some-same, take-all
+from Rattle.core.specs.Lemmas.Unsafe.Elements use take_next
+from native.List use length-append, lengths, set
+from std.Path use ap, subst, sym, ◌∙◌
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false, inl, inr, leb, length, ltb, not, refl, take, true, ℕ, ⊤,
+    ◌%◌, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from native.List use get_elem?
+
+pub holds-one : (i at : ℕ) → holds i [ at ] ≡ eqb at i
+holds-one i at = grind
+
+pub holds-next : (i : ℕ) (few : List ℕ) (k at : ℕ) → get_elem? few k ≡ Some at → holds i (take (k + 1) few) ≡ (holds i (take k few) || eqb at i)
+holds-next i few k at here =
+  ap (holds i) (take_next few k here) ∙ holds-append i (take k few) [ at ] ∙ ap (λ b. holds i (take k few) || b) (holds-one i at)
+
+-- Setting a mark adds its place to what the marks hold.
+pub mark-more : (len at : ℕ) (marks : List Bool) (one two : List ℕ) → at < len → length marks ≡ len
+    → ((i : ℕ) → i < len → get_elem? marks i ≡ Some (holds i one))
+    → ((i : ℕ) → holds i two ≡ (holds i one || eqb at i))
+    → (i : ℕ) → i < len → get_elem? (set marks at true) i ≡ Some (holds i two)
+mark-more len at marks one two room size old grows i less = by (eqb at i) refl
+  where
+    by : (c : Bool) → eqb at i ≡ c → get_elem? (set marks at true) i ≡ Some (holds i two)
+    by true c =
+      let same : at ≡ i = grind only c in
+      let yes' : holds i two ≡ true = let g = grows i in grind only (g, c) in
+      ap (λ j. get_elem? (set marks at true) j) (sym same) ∙ get-set marks at true (omega only (room, size)) ∙ ap Some (sym yes')
+    by false c =
+      let other : at ≢ i = grind only c in
+      let kept : holds i two ≡ holds i one = let g = grows i in grind only (g, c) in
+      get-other marks at i true other ∙ old i less ∙ ap Some (sym kept)
+
+pub append-holds : (i : ℕ) (all : List ℕ) (at : ℕ) → holds i (all ++ [ at ]) ≡ (holds i all || eqb at i)
+append-holds i all at = holds-append i all [ at ] ∙ ap (λ b. holds i all || b) (holds-one i at)
+
+pub marks-add : (len at : ℕ) (few few' all : List ℕ) (marks marks' : List Bool) (was : Bool) → at < len → 0 < length marks
+    → Holds len few marks all → get_elem? marks at ≡ Some was → marks' ≡ set marks at true
+    → Holds len few' marks' (all ++ [ at ]) × (not was ≡ not (holds at all))
+marks-add len at few few' all marks marks' was room some (inl (empty, _)) here is =
+  absurd (let size = ap length empty in omega only (size, some))
+marks-add len at few few' all marks marks' was room some (inr (_, size, held)) here is =
+  ( inr ( subst (λ m. 0 < length m) (sym is) (grind only (some, lengths))
+        , ap length is ∙ (let same : length (set marks at true) ≡ length marks = grind only lengths in same) ∙ size
+        , λ i less. ap (λ m. get_elem? m i) is ∙ mark-more len at marks all (all ++ [ at ]) room size held (λ j. append-holds j all at) i less )
+  , ap not (some-same (sym here ∙ held at room)) )
+
+pub list-add : (len at : ℕ) (few all : List ℕ) (marks : List Bool) → length marks ≡ 0 → Holds len few marks all
+    → (marks ≡ []) × (few ≡ all)
+list-add len at few all marks none (inl is) = is
+list-add len at few all marks none (inr (some, _, _)) = absurd (omega only (none, some))
+
+pub false-more : (marks : List Bool) (j : ℕ) → j < length marks + 1 → ((i : ℕ) → i < length marks → get_elem? marks i ≡ Some false)
+    → get_elem? (marks ++ [ false ]) j ≡ Some false
+false-more [] zero _ _ = refl
+false-more [] (suc j) less _ = absurd (omega only less)
+false-more (x ∷ marks) zero _ all = all 0 omega
+false-more (x ∷ marks) (suc j) less all = false-more marks j (omega only less) (λ i inside. all (suc i) (omega only inside))
+
+pub nothing-long : {A : Type 0} (list : List A) → length list ≡ 0 → list ≡ []
+nothing-long [] _ = refl
+nothing-long (x ∷ list) is = absurd (omega only is)

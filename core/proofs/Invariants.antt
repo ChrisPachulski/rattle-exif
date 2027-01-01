@@ -1,0 +1,90 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+use Rattle.rattle_exif_core.crate.given as given
+from Rattle.rattle_exif_core.specs use
+    Found, Holds, Reads, chain, distinct, each, entries, holds, join, judged, long, pair, quad, texts, texts_after, tiff, word
+from Rattle.rattle_exif_core.specs.Lemmas.Reading use Going
+from Rattle.rattle_exif_core.types use ifd-Entry as Entry
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false, inl, inr, leb, length, ltb, not, refl, take, true, ℕ, ⊤,
+    ◌%◌, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from native.List use get_elem?
+
+abbrev pub number-words {𝓁} : given.number-words-given {𝓁, _}
+number-words = record {
+  loop-i = λ now. (now.i ≤ now.count) × (now.at + 2 * now.count ≤ length now.bytes.now)
+    × (now.all ++ each (word now.little now.bytes.now) 2 (now.at + 2 * now.i) (now.count - now.i)
+      ≡ each (word now.little now.bytes.now) 2 now.at now.count);
+  loop-i-measure = λ now. now.count - now.i;
+}
+
+abbrev pub number-longs {𝓁} : given.number-longs-given {𝓁, _}
+number-longs = record {
+  loop-i = λ now. (now.i ≤ now.count) × (now.at + 4 * now.count ≤ length now.bytes.now)
+    × (now.all ++ each (long now.little now.bytes.now) 4 (now.at + 4 * now.i) (now.count - now.i)
+      ≡ each (long now.little now.bytes.now) 4 now.at now.count);
+  loop-i-measure = λ now. now.count - now.i;
+}
+
+abbrev pub number-quads {𝓁} : given.number-quads-given {𝓁, _}
+number-quads = record {
+  loop-i = λ now. (now.i ≤ now.count) × (now.at + 8 * now.count ≤ length now.bytes.now)
+    × (now.all ++ each (quad now.little now.bytes.now) 8 (now.at + 8 * now.i) (now.count - now.i)
+      ≡ each (quad now.little now.bytes.now) 8 now.at now.count);
+  loop-i-measure = λ now. now.count - now.i;
+}
+
+abbrev pub number-pairs {𝓁} : given.number-pairs-given {𝓁, _}
+number-pairs = record {
+  loop-i = λ now. (now.i ≤ now.count) × (now.at + 8 * now.count ≤ length now.bytes.now)
+    × (now.all ++ each (pair now.little now.bytes.now) 8 (now.at + 8 * now.i) (now.count - now.i)
+      ≡ each (pair now.little now.bytes.now) 8 now.at now.count);
+  loop-i-measure = λ now. now.count - now.i;
+}
+
+abbrev pub number-texts {𝓁} : given.number-texts-given {𝓁, _}
+number-texts = record {
+  loop-i = λ now. (now.from ≤ now.i) × (now.i ≤ length now.value.now)
+    × (now.all ++ texts_after (drop now.from (take now.i now.value.now)) (drop now.i now.value.now) ≡ texts now.value.now);
+  loop-i-measure = λ now. length now.value - now.i;
+}
+
+abbrev pub ifd-add {𝓁} : given.ifd-add-given {𝓁, _}
+ifd-add = record {
+  loop-i = λ now. (now.i ≤ length now.seen.old.few) × (now.missing ≡ not (holds now.at (take now.i now.seen.old.few)));
+  loop-i-measure = λ now. length now.seen.few - now.i;
+}
+
+abbrev pub ifd-marked {𝓁} : given.ifd-marked-given {𝓁, _}
+ifd-marked = record {
+  loop-marks = λ now. (length now.marks ≤ now.len) × ((j : ℕ) → j < length now.marks → get_elem? now.marks j ≡ Some false);
+  loop-marks-measure = λ now. now.len - length now.marks;
+  loop-i = λ now. (now.i ≤ length now.few.now) × (length now.marks ≡ now.len)
+    × ((j : ℕ) → j < now.len → get_elem? now.marks j ≡ Some (holds j (take now.i now.few.now)));
+  loop-i-measure = λ now. length now.few - now.i;
+}
+
+abbrev pub ifd-read-size {𝓁} : given.ifd-read-size-type {𝓁}
+ifd-read-size bytes little depth place number offset entries seen = depth
+
+abbrev pub ifd-read {𝓁} : given.ifd-read-given {𝓁, _}
+ifd-read = record {
+  loop-i = λ now. (now.i ≤ now.count) × (now.offset + 2 + 12 * now.i ≤ length now.bytes.now)
+    × ((all : List ℕ) → Holds (length now.bytes.now) now.args.seen.old.few now.args.seen.old.marks all → distinct all ≡ true
+      → Going (length now.bytes.now) (now.depth - 1) now.little now.bytes.now now.place now.number now.offset now.i all
+        now.args.entries.old now.entries.old now.seen.old.few now.seen.old.marks);
+  loop-i-measure = λ now. now.count - now.i;
+}
+
+abbrev pub ifd-parse {𝓁} : given.ifd-parse-given {𝓁, _}
+ifd-parse = record {
+  loop-offset = λ now. (now.number ≤ 8)
+    × (tiff now.bytes.now ≡ judged now.little (chain 8 now.little now.bytes.now 0 (long now.little now.bytes.now 4)))
+    × ((visited : List ℕ) × Holds (length now.bytes.now) now.seen.few now.seen.marks visited
+    × (distinct visited ≡ true)
+    × (chain 8 now.little now.bytes.now 0 (long now.little now.bytes.now 4)
+      ≡ join (Some (now.entries, visited)) (chain (8 - now.number) now.little now.bytes.now now.number now.offset)));
+  loop-offset-measure = λ now. 8 - now.number;
+}

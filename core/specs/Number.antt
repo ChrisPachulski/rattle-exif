@@ -1,0 +1,43 @@
+-- Numbers and texts in a list of bytes.
+
+from native.List use get_or
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false, inl, inr, leb, length, ltb, not, refl, take, true, ℕ, ⊤,
+    ◌%◌, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from native.List use get_elem?
+
+-- The byte at a place, or 0 beyond the end.
+abbrev pub byte : List ℕ → (at : ℕ) → ℕ
+byte bytes at = get_or bytes at 0
+
+-- Two halves make one number: the small end first, or the big end.
+abbrev pub both : (little : Bool) → (base first second : ℕ) → ℕ
+both little base first second = cond little (first + second * base) (first * base + second)
+
+abbrev pub word : (little : Bool) → List ℕ → (at : ℕ) → ℕ
+word little bytes at = cond (leb (at + 2) (length bytes)) (both little 256 (byte bytes at) (byte bytes (at + 1))) 0
+
+abbrev pub long : (little : Bool) → List ℕ → (at : ℕ) → ℕ
+long little bytes at = cond (leb (at + 4) (length bytes)) (both little 65536 (word little bytes at) (word little bytes (at + 2))) 0
+
+abbrev pub quad : (little : Bool) → List ℕ → (at : ℕ) → ℕ
+quad little bytes at =
+    cond (leb (at + 8) (length bytes)) (both little 4294967296 (long little bytes at) (long little bytes (at + 4))) 0
+
+abbrev pub pair : (little : Bool) → List ℕ → (at : ℕ) → ℕ × ℕ
+pair little bytes at = (long little bytes at, long little bytes (at + 4))
+
+-- `count` of them one after the other, each `step` bytes long.
+abbrev pub each : {A : Type 0} → (read : ℕ → A) → (step at count : ℕ) → List A
+each read step at zero = []
+each read step at (suc count) = read at ∷ each read step (at + step) count
+
+-- The texts that NULs end, after `one`, which has begun. The last may lack its NUL.
+abbrev pub texts_after : (one : List ℕ) → List ℕ → List (List ℕ)
+texts_after [] [] = []
+texts_after (b ∷ one) [] = [ b ∷ one ]
+texts_after one (b ∷ rest) = cond (eqb b 0) (one ∷ texts_after [] rest) (texts_after (one ++ [ b ]) rest)
+
+abbrev pub texts : List ℕ → List (List ℕ)
+texts = texts_after []

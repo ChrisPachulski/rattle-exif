@@ -1,0 +1,17 @@
+[package]
+name = "bench_exif_original"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "The workloads of bench/ over kamadak-exif"
+
+[workspace]
+
+[[bin]]
+name = "bench_exif_original"
+path = "../src/main.rs"
+
+[dependencies]
+# Under our name, so that both run the same source.
+rattle_exif = { package = "kamadak-exif", version = "=0.6.2" }

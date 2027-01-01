@@ -1,7 +1,7 @@
 use std::fmt;
 use std::fmt::Write as _;
 
-use crate::endian::Endian;
+use rattle_exif_core::number;
 
 /// A type and values of a TIFF/Exif field.
 #[derive(Clone)]
@@ -320,142 +320,37 @@ fn fmt_rational_sub<T>(f: &mut fmt::Formatter, num: u32, denom: T)
     }
 }
 
-type Parser = fn(&[u8], usize, usize) -> Value;
-
-// Return the length of a single value and the parser of the type.
-pub fn get_type_info<E>(typecode: u16) -> (usize, Parser) where E: Endian + 'static {
-    match typecode {
-        1 => (1, parse_byte),
-        2 => (1, parse_ascii),
-        3 => (2, parse_short::<E>),
-        4 => (4, parse_long::<E>),
-        5 => (8, parse_rational::<E>),
-        6 => (1, parse_sbyte),
-        7 => (1, parse_undefined),
-        8 => (2, parse_sshort::<E>),
-        9 => (4, parse_slong::<E>),
-        10 => (8, parse_srational::<E>),
-        11 => (4, parse_float::<E>),
-        12 => (8, parse_double::<E>),
-        _ => (0, parse_unknown),
+/// The value of a kind at an offset. The core has checked that it lies in the data.
+pub(crate) fn decode(data: &[u8], le: bool, kind: u16, cnt: u32, ofs: u32) -> Value {
+    let (offset, count) = (ofs as usize, cnt as usize);
+    let bytes = || &data[offset .. offset + count];
+    match kind {
+        1 => Value::Byte(bytes().to_vec()),
+        2 => Value::Ascii(number::texts(bytes())),
+        3 => Value::Short(number::words(data, offset, count, le)),
+        4 => Value::Long(number::longs(data, offset, count, le)),
+        5 => Value::Rational(number::pairs(data, offset, count, le)
+            .into_iter().map(Rational::from).collect()),
+        6 => Value::SByte(bytes().iter().map(|x| *x as i8).collect()),
+        7 => Value::Undefined(bytes().to_vec(), ofs),
+        8 => Value::SShort(number::words(data, offset, count, le)
+            .into_iter().map(|x| x as i16).collect()),
+        9 => Value::SLong(number::longs(data, offset, count, le)
+            .into_iter().map(|x| x as i32).collect()),
+        10 => Value::SRational(number::pairs(data, offset, count, le)
+            .into_iter().map(|(num, denom)| SRational { num: num as i32, denom: denom as i32 }).collect()),
+        // TIFF and Rust use IEEE 754 format, so no conversion is required.
+        11 => Value::Float(number::longs(data, offset, count, le)
+            .into_iter().map(f32::from_bits).collect()),
+        12 => Value::Double(number::quads(data, offset, count, le)
+            .into_iter().map(f64::from_bits).collect()),
+        _ => Value::Unknown(kind, cnt, ofs),
     }
-}
-
-fn parse_byte(data: &[u8], offset: usize, count: usize) -> Value {
-    Value::Byte(data[offset .. offset + count].to_vec())
-}
-
-fn parse_ascii(data: &[u8], offset: usize, count: usize) -> Value {
-    // Any ASCII field can contain multiple strings [TIFF6 Image File
-    // Directory].
-    let iter = data[offset .. offset + count].split(|&b| b == b'\0');
-    let mut v: Vec<Vec<u8>> = iter.map(|x| x.to_vec()).collect();
-    if v.last().map_or(false, |x| x.is_empty()) {
-        v.pop();
-    }
-    Value::Ascii(v)
-}
-
-fn parse_short<E>(data: &[u8], offset: usize, count: usize)
-                  -> Value where E: Endian + 'static {
-    let mut val = Vec::with_capacity(count);
-    for i in 0..count {
-        val.push(E::loadu16(data, offset + i * 2));
-    }
-    Value::Short(val)
-}
-
-fn parse_long<E>(data: &[u8], offset: usize, count: usize)
-                 -> Value where E: Endian + 'static {
-    let mut val = Vec::with_capacity(count);
-    for i in 0..count {
-        val.push(E::loadu32(data, offset + i * 4));
-    }
-    Value::Long(val)
-}
-
-fn parse_rational<E>(data: &[u8], offset: usize, count: usize)
-                     -> Value where E: Endian + 'static {
-    let mut val = Vec::with_capacity(count);
-    for i in 0..count {
-        val.push(Rational {
-            num: E::loadu32(data, offset + i * 8),
-            denom: E::loadu32(data, offset + i * 8 + 4),
-        });
-    }
-    Value::Rational(val)
-}
-
-fn parse_sbyte(data: &[u8], offset: usize, count: usize) -> Value {
-    let bytes = data[offset .. offset + count].iter()
-        .map(|x| *x as i8).collect();
-    Value::SByte(bytes)
-}
-
-fn parse_undefined(data: &[u8], offset: usize, count: usize) -> Value {
-    Value::Undefined(data[offset .. offset + count].to_vec(), offset as u32)
-}
-
-fn parse_sshort<E>(data: &[u8], offset: usize, count: usize)
-                   -> Value where E: Endian + 'static {
-    let mut val = Vec::with_capacity(count);
-    for i in 0..count {
-        val.push(E::loadu16(data, offset + i * 2) as i16);
-    }
-    Value::SShort(val)
-}
-
-fn parse_slong<E>(data: &[u8], offset: usize, count: usize)
-                  -> Value where E: Endian + 'static {
-    let mut val = Vec::with_capacity(count);
-    for i in 0..count {
-        val.push(E::loadu32(data, offset + i * 4) as i32);
-    }
-    Value::SLong(val)
-}
-
-fn parse_srational<E>(data: &[u8], offset: usize, count: usize)
-                      -> Value where E: Endian + 'static {
-    let mut val = Vec::with_capacity(count);
-    for i in 0..count {
-        val.push(SRational {
-            num: E::loadu32(data, offset + i * 8) as i32,
-            denom: E::loadu32(data, offset + i * 8 + 4) as i32,
-        });
-    }
-    Value::SRational(val)
-}
-
-// TIFF and Rust use IEEE 754 format, so no conversion is required.
-fn parse_float<E>(data: &[u8], offset: usize, count: usize)
-                  -> Value where E: Endian + 'static {
-    let mut val = Vec::with_capacity(count);
-    for i in 0..count {
-        val.push(f32::from_bits(E::loadu32(data, offset + i * 4)));
-    }
-    Value::Float(val)
-}
-
-// TIFF and Rust use IEEE 754 format, so no conversion is required.
-fn parse_double<E>(data: &[u8], offset: usize, count: usize)
-                   -> Value where E: Endian + 'static {
-    let mut val = Vec::with_capacity(count);
-    for i in 0..count {
-        val.push(f64::from_bits(E::loadu64(data, offset + i * 8)));
-    }
-    Value::Double(val)
-}
-
-// This is a dummy function and will never be called.
-#[allow(unused_variables)]
-fn parse_unknown(data: &[u8], offset: usize, count: usize) -> Value {
-    unreachable!()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::endian::BigEndian;
 
     #[test]
     fn ascii() {
@@ -469,9 +364,8 @@ mod tests {
             (b"xA\0B\0", vec![b"A", b"B"]),
             (b"xA\0\xbe\0", vec![b"A", b"\xbe"]),	// not ASCII
         ];
-        let (unitlen, parser) = get_type_info::<BigEndian>(2);
         for &(data, ref ans) in sets {
-            match parser(data, 1, (data.len() - 1) / unitlen) {
+            match decode(data, false, 2, data.len() as u32 - 1, 1) {
                 Value::Ascii(v) => assert_eq!(v, *ans),
                 v => panic!("wrong variant {:?}", v),
             }
@@ -566,7 +460,7 @@ mod tests {
 
     #[test]
     fn unknown() {
-        let (unitlen, _parser) = get_type_info::<BigEndian>(0xffff);
-        assert_eq!(unitlen, 0);
+        let v = decode(&[], false, 0xffff, 3, 7);
+        assert_eq!(format!("{:?}", v), "Unknown(typ=65535, cnt=3, ofs=0x7)");
     }
 }
