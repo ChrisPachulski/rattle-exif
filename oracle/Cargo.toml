@@ -1,0 +1,15 @@
+# Checks rattle_exif against what it replaces: cd oracle && cargo test --release
+[package]
+name = "oracle_exif"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "Differential tests of rattle_exif against kamadak-exif"
+
+# A workspace of its own, so that what it needs from crates.io stays out of the library.
+[workspace]
+
+[dependencies]
+rattle_exif = { path = ".." }
+kamadak-exif = "=0.6.2"

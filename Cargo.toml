@@ -1,0 +1,9 @@
+[package]
+name = "rattle_exif"
+version = "0.1.0"
+edition = "2024"
+license = "MIT AND BSD-2-Clause"
+description = "Reads Exif attributes of image files in Rattle and Rust, with the API of kamadak-exif"
+publish = false
+
+[dependencies]
